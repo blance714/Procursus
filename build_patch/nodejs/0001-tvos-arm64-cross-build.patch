@@ -1,0 +1,586 @@
+--- a/configure.py
++++ b/configure.py
+@@ -1678,33 +1678,42 @@
+ 
+   if getattr(options, shared_lib):
+     (pkg_libs, pkg_cflags, pkg_libpath, _) = pkg_config(pkgname or lib)
++    target_only = bool(options.cross_compiling and lib != 'zlib')
++    if target_only:
++      dest = {'include_dirs': [], 'libraries': []}
++    else:
++      dest = output
+ 
+     if options.__dict__[shared_lib + '_includes']:
+-      output['include_dirs'] += [options.__dict__[shared_lib + '_includes']]
++      dest['include_dirs'] += [options.__dict__[shared_lib + '_includes']]
+     elif pkg_cflags:
+       stripped_flags = [flag.strip() for flag in pkg_cflags.split('-I')]
+-      output['include_dirs'] += [flag for flag in stripped_flags if flag]
++      dest['include_dirs'] += [flag for flag in stripped_flags if flag]
+ 
+     # libpath needs to be provided ahead libraries
+     if options.__dict__[shared_lib + '_libpath']:
+       if flavor == 'win':
+-        if 'msvs_settings' not in output:
+-          output['msvs_settings'] = { 'VCLinkerTool': { 'AdditionalOptions': [] } }
+-        output['msvs_settings']['VCLinkerTool']['AdditionalOptions'] += [
++        if 'msvs_settings' not in dest:
++          dest['msvs_settings'] = { 'VCLinkerTool': { 'AdditionalOptions': [] } }
++        dest['msvs_settings']['VCLinkerTool']['AdditionalOptions'] += [
+           f"/LIBPATH:{options.__dict__[shared_lib + '_libpath']}"]
+       else:
+-        output['libraries'] += [
++        dest['libraries'] += [
+             f"-L{options.__dict__[shared_lib + '_libpath']}"]
+     elif pkg_libpath:
+-      output['libraries'] += [pkg_libpath]
++      dest['libraries'] += [pkg_libpath]
+ 
+     default_libs = getattr(options, shared_lib + '_libname')
+     default_libs = [f'-l{l}' for l in default_libs.split(',')]
+ 
+     if default_libs:
+-      output['libraries'] += default_libs
++      dest['libraries'] += default_libs
+     elif pkg_libs:
+-      output['libraries'] += pkg_libs.split()
++      dest['libraries'] += pkg_libs.split()
++
++    if target_only:
++      output.setdefault('target_conditions', []).append(
++          ['_toolset=="target"', dest])
+ 
+ 
+ def configure_v8(o, configs):
+--- a/node.gyp
++++ b/node.gyp
+@@ -1367,7 +1367,7 @@
+         [ 'node_shared_simdutf=="false"', {
+           'dependencies': [ 'deps/simdutf/simdutf.gyp:simdutf#host' ],
+         }],
+-        [ 'node_shared_libuv=="false"', {
++        [ 'node_shared_libuv=="false" or want_separate_host_toolset==1', {
+           'dependencies': [ 'deps/uv/uv.gyp:libuv#host' ],
+         }],
+         [ 'OS in "linux mac openharmony"', {
+--- a/node.gypi
++++ b/node.gypi
+@@ -251,13 +251,19 @@
+       # linking Corefoundation is needed since certain macOS debugging tools
+       # like Instruments require it for some features. Security is needed for
+       # --use-system-ca.
+-      'libraries': [ '-framework CoreFoundation -framework Security' ],
+       'defines!': [
+         'NODE_PLATFORM="mac"',
+       ],
+       'defines': [
+         # we need to use node's preferred "darwin" rather than gyp's preferred "mac"
+         'NODE_PLATFORM="darwin"',
++      ],
++      'conditions': [
++        [ 'procursus_target_ios==1', {
++          'libraries': [ '-framework CoreFoundation' ],
++        }, {
++          'libraries': [ '-framework CoreFoundation -framework Security' ],
++        }],
+       ],
+     }],
+     [ 'OS=="freebsd"', {
+--- a/common.gypi
++++ b/common.gypi
+@@ -3,6 +3,7 @@
+     'configuring_node%': 0,
+     'asan%': 0,
+     'ubsan%': 0,
++    'procursus_target_ios%': 0,
+     'visibility%': 'hidden',          # V8's visibility setting
+     'target_arch%': 'ia32',           # set v8's target architecture
+     'host_arch%': 'ia32',             # set v8's host architecture
+@@ -655,7 +656,6 @@
+           'GCC_ENABLE_PASCAL_STRINGS': 'NO',        # No -mpascal-strings
+           'GCC_STRICT_ALIASING': 'NO',              # -fno-strict-aliasing
+           'PREBINDING': 'NO',                       # No -Wl,-prebind
+-          'MACOSX_DEPLOYMENT_TARGET': '11.0',       # -mmacosx-version-min=11.0
+           'USE_HEADERMAP': 'NO',
+           'WARNING_CFLAGS': [
+             '-Wall',
+@@ -665,6 +665,11 @@
+           ],
+         },
+         'target_conditions': [
++          ['procursus_target_ios==0 or _toolset=="host"', {
++            'xcode_settings': {
++              'MACOSX_DEPLOYMENT_TARGET': '11.0',       # -mmacosx-version-min=11.0
++            },
++          }],
+           ['_type!="static_library"', {
+             'xcode_settings': {
+               'OTHER_LDFLAGS': [
+--- a/deps/uv/uv.gyp
++++ b/deps/uv/uv.gyp
+@@ -156,6 +156,7 @@
+       'target_name': 'libuv',
+       'toolsets': ['host', 'target'],
+       'type': '<(uv_library)',
++      'product_name': 'uv_bundled',
+       'include_dirs': [
+         'include',
+         'src/',
+--- a/tools/v8_gypfiles/toolchain.gypi
++++ b/tools/v8_gypfiles/toolchain.gypi
+@@ -40,6 +40,7 @@
+     'ubsan_vptr%': 0,
+     'has_valgrind%': 0,
+     'coverage%': 0,
++    'procursus_target_ios%': 0,
+ 
+     # Toolchain settings.
+     'v8_target_arch%': '<(target_arch)',
+@@ -599,12 +600,18 @@
+           'V8_TARGET_OS_LINUX',
+         ]
+       }],
+-      ['OS=="mac"', {
++      ['OS=="mac" and procursus_target_ios==0', {
+         'defines': [
+           'V8_HAVE_TARGET_OS',
+           'V8_TARGET_OS_MACOS',
+         ]
+       }],
++      ['OS=="mac" and procursus_target_ios==1', {
++        'defines': [
++          'V8_HAVE_TARGET_OS',
++          'V8_TARGET_OS_IOS',
++        ]
++      }],
+       ['OS=="win"', {
+         'defines': [
+           'V8_HAVE_TARGET_OS',
+--- a/tools/v8_gypfiles/features.gypi
++++ b/tools/v8_gypfiles/features.gypi
+@@ -31,6 +31,7 @@
+   'variables': {
+     'v8_target_arch%': '<(target_arch)',
+ 
++    'procursus_target_ios%': 0,
+     'v8_current_cpu%': '<(target_arch)',
+ 
+     # Emulate GN variables
+@@ -62,7 +63,7 @@
+       }, {
+         'is_component_build': 0,
+       }],
+-      ['OS == "win" or OS == "mac"', {
++      ['OS == "win" or (OS == "mac" and procursus_target_ios == 0)', {
+         # Sets -DENABLE_SYSTEM_INSTRUMENTATION. Enables OS-dependent event tracing
+         'v8_enable_system_instrumentation': 1,
+       }, {
+--- a/deps/v8/src/base/build_config.h
++++ b/deps/v8/src/base/build_config.h
+@@ -27,9 +27,11 @@
+ #endif
+ #endif
+ 
+-// pthread_jit_write_protect is only available on arm64 Mac.
++// pthread_jit_write_protect is available on arm64 Mac and iOS simulator; on
++// arm64 iOS/tvOS devices without MAP_JIT/APRR we emulate W^X via mprotect() in
++// platform-posix.cc using the same RwxMemoryWriteScope hooks.
+ #if defined(V8_HOST_ARCH_ARM64) && \
+-    (defined(V8_OS_MACOS) || (defined(V8_OS_IOS) && TARGET_OS_SIMULATOR))
++    (defined(V8_OS_MACOS) || defined(V8_OS_IOS))
+ #define V8_HAS_PTHREAD_JIT_WRITE_PROTECT 1
+ #else
+ #define V8_HAS_PTHREAD_JIT_WRITE_PROTECT 0
+--- a/deps/v8/src/base/platform/platform-darwin.cc
++++ b/deps/v8/src/base/platform/platform-darwin.cc
+@@ -39,7 +39,7 @@
+ #include "src/base/platform/platform-posix.h"
+ #include "src/base/platform/platform.h"
+ 
+-#if defined(V8_TARGET_OS_IOS)
++#if defined(V8_OS_IOS)
+ #include "src/base/ios-headers.h"
+ #else
+ #include <mach/mach_vm.h>
+--- a/deps/v8/src/base/platform/platform-posix.cc
++++ b/deps/v8/src/base/platform/platform-posix.cc
+@@ -35,6 +35,8 @@
+ 
+ #include <cmath>
+ #include <cstdlib>
++#include <utility>
++#include <vector>
+ 
+ #include "src/base/lazy-instance.h"
+ #include "src/base/macros.h"
+@@ -128,7 +130,7 @@
+ const int kMmapFd = -1;
+ #endif  // !V8_OS_DARWIN
+ 
+-#if defined(V8_TARGET_OS_MACOS) && V8_HOST_ARCH_ARM64
++#if (defined(V8_TARGET_OS_MACOS) || defined(V8_TARGET_OS_IOS)) && V8_HOST_ARCH_ARM64
+ // During snapshot generation in cross builds, sysconf() runs on the Intel
+ // host and returns host page size, while the snapshot needs to use the
+ // target page size.
+@@ -151,7 +153,7 @@
+     flags |= MAP_LAZY;
+ #endif  // V8_OS_QNX
+   }
+-#if V8_OS_DARWIN
++#if V8_OS_DARWIN && !defined(V8_OS_IOS)
+   // MAP_JIT is required to obtain writable and executable pages when the
+   // hardened runtime/memory protection is enabled, which is optional (via code
+   // signing) on Intel-based Macs but mandatory on Apple silicon ones. See also
+@@ -163,10 +165,72 @@
+   return flags;
+ }
+ 
++#if V8_HAS_PTHREAD_JIT_WRITE_PROTECT && defined(V8_OS_IOS) && \
++    (!defined(TARGET_OS_SIMULATOR) || !TARGET_OS_SIMULATOR)
++#define V8_IOS_MPROTECT_WX 1
++#else
++#define V8_IOS_MPROTECT_WX 0
++#endif
++
++#if V8_IOS_MPROTECT_WX
++pthread_mutex_t g_ios_jit_mutex = PTHREAD_MUTEX_INITIALIZER;
++int g_ios_jit_writers = 0;
++std::vector<std::pair<uintptr_t, uintptr_t>>* g_ios_jit_regions = nullptr;
++
++std::vector<std::pair<uintptr_t, uintptr_t>>& GetIosJitRegionsLocked() {
++  if (!g_ios_jit_regions) {
++    g_ios_jit_regions = new std::vector<std::pair<uintptr_t, uintptr_t>>();
++  }
++  return *g_ios_jit_regions;
++}
++
++void UnregisterIosJitRegionLocked(uintptr_t start, uintptr_t end) {
++  if (start >= end || !g_ios_jit_regions) return;
++  auto& regions = *g_ios_jit_regions;
++  std::vector<std::pair<uintptr_t, uintptr_t>> next;
++  next.reserve(regions.size() + 1);
++  for (const auto& r : regions) {
++    if (r.second <= start || r.first >= end) {
++      next.push_back(r);
++    } else {
++      if (r.first < start) next.emplace_back(r.first, start);
++      if (r.second > end) next.emplace_back(end, r.second);
++    }
++  }
++  regions.swap(next);
++}
++
++void RegisterIosJitRegionLocked(uintptr_t start, uintptr_t end) {
++  if (start >= end) return;
++  UnregisterIosJitRegionLocked(start, end);
++  auto& regions = GetIosJitRegionsLocked();
++  regions.emplace_back(start, end);
++}
++
++int CurrentIosJitProtLocked() {
++  return g_ios_jit_writers > 0 ? (PROT_READ | PROT_WRITE)
++                               : (PROT_READ | PROT_EXEC);
++}
++#endif  // V8_IOS_MPROTECT_WX
++
+ void* Allocate(void* hint, size_t size, OS::MemoryPermission access,
+                PageType page_type) {
+   int prot = GetProtectionFromMemoryPermission(access);
+   int flags = GetFlagsForMemoryPermission(access, page_type);
++#if V8_IOS_MPROTECT_WX
++  if (access == OS::MemoryPermission::kReadWriteExecute) {
++    pthread_mutex_lock(&g_ios_jit_mutex);
++    prot = CurrentIosJitProtLocked();
++    void* result = mmap(hint, size, prot, flags, kMmapFd, kMmapFdOffset);
++    if (result != MAP_FAILED) {
++      uintptr_t start = reinterpret_cast<uintptr_t>(result);
++      RegisterIosJitRegionLocked(start, start + size);
++    }
++    pthread_mutex_unlock(&g_ios_jit_mutex);
++    if (result == MAP_FAILED) return nullptr;
++    return result;
++  }
++#endif
+   void* result = mmap(hint, size, prot, flags, kMmapFd, kMmapFdOffset);
+   if (result == MAP_FAILED) return nullptr;
+ 
+@@ -293,7 +357,7 @@
+ 
+ // static
+ size_t OS::AllocatePageSize() {
+-#if defined(V8_TARGET_OS_MACOS) && V8_HOST_ARCH_ARM64
++#if (defined(V8_TARGET_OS_MACOS) || defined(V8_TARGET_OS_IOS)) && V8_HOST_ARCH_ARM64
+   return kAppleArmPageSize;
+ #else
+   static size_t page_size = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+@@ -459,7 +523,15 @@
+ void OS::Free(void* address, size_t size) {
+   DCHECK_EQ(0, reinterpret_cast<uintptr_t>(address) % AllocatePageSize());
+   DCHECK_EQ(0, size % AllocatePageSize());
++#if V8_IOS_MPROTECT_WX
++  pthread_mutex_lock(&g_ios_jit_mutex);
++  uintptr_t start = reinterpret_cast<uintptr_t>(address);
++  UnregisterIosJitRegionLocked(start, start + size);
++  CHECK_EQ(0, munmap(address, size));
++  pthread_mutex_unlock(&g_ios_jit_mutex);
++#else
+   CHECK_EQ(0, munmap(address, size));
++#endif
+ }
+ 
+ // Darwin specific implementation in platform-darwin.cc.
+@@ -486,7 +558,15 @@
+ void OS::Release(void* address, size_t size) {
+   DCHECK_EQ(0, reinterpret_cast<uintptr_t>(address) % CommitPageSize());
+   DCHECK_EQ(0, size % CommitPageSize());
++#if V8_IOS_MPROTECT_WX
++  pthread_mutex_lock(&g_ios_jit_mutex);
++  uintptr_t start = reinterpret_cast<uintptr_t>(address);
++  UnregisterIosJitRegionLocked(start, start + size);
+   CHECK_EQ(0, munmap(address, size));
++  pthread_mutex_unlock(&g_ios_jit_mutex);
++#else
++  CHECK_EQ(0, munmap(address, size));
++#endif
+ }
+ 
+ // static
+@@ -495,7 +575,24 @@
+   DCHECK_EQ(0, size % CommitPageSize());
+ 
+   int prot = GetProtectionFromMemoryPermission(access);
++#if V8_IOS_MPROTECT_WX
++  int ret;
++  pthread_mutex_lock(&g_ios_jit_mutex);
++  uintptr_t start = reinterpret_cast<uintptr_t>(address);
++  if (access == OS::MemoryPermission::kReadWriteExecute) {
++    prot = CurrentIosJitProtLocked();
++    ret = mprotect(address, size, prot);
++    if (ret == 0) {
++      RegisterIosJitRegionLocked(start, start + size);
++    }
++  } else {
++    UnregisterIosJitRegionLocked(start, start + size);
++    ret = mprotect(address, size, prot);
++  }
++  pthread_mutex_unlock(&g_ios_jit_mutex);
++#else
+   int ret = mprotect(address, size, prot);
++#endif
+ 
+   // Setting permissions can fail if the limit of VMAs is exceeded.
+   // Any failure that's not OOM likely indicates a bug in the caller (e.g.
+@@ -604,8 +701,17 @@
+   // shall be removed, as if by an appropriate call to munmap(), before the new
+   // mapping is established." As a consequence, the memory will be
+   // zero-initialized on next access.
++#if V8_IOS_MPROTECT_WX
++  pthread_mutex_lock(&g_ios_jit_mutex);
++  uintptr_t start = reinterpret_cast<uintptr_t>(address);
++  UnregisterIosJitRegionLocked(start, start + size);
+   void* ret = mmap(address, size, PROT_NONE,
+                    MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
++  pthread_mutex_unlock(&g_ios_jit_mutex);
++#else
++  void* ret = mmap(address, size, PROT_NONE,
++                   MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
++#endif
+   if (V8_UNLIKELY(ret == MAP_FAILED)) {
+     // Decommitting pages can fail if the limit of VMAs is exceeded.
+     CHECK_EQ(ENOMEM, errno);
+@@ -613,7 +719,29 @@
+   }
+   CHECK_EQ(ret, address);
+   return true;
++}
++
++#if V8_IOS_MPROTECT_WX
++V8_BASE_EXPORT void SetJitWriteProtected(int enable) {
++  pthread_mutex_lock(&g_ios_jit_mutex);
++  if (enable == 0) {
++    if (++g_ios_jit_writers == 1 && g_ios_jit_regions) {
++      for (const auto& r : *g_ios_jit_regions) {
++        CHECK_EQ(0, mprotect(reinterpret_cast<void*>(r.first),
++                             r.second - r.first, PROT_READ | PROT_WRITE));
++      }
++    }
++  } else {
++    if (--g_ios_jit_writers == 0 && g_ios_jit_regions) {
++      for (const auto& r : *g_ios_jit_regions) {
++        CHECK_EQ(0, mprotect(reinterpret_cast<void*>(r.first),
++                             r.second - r.first, PROT_READ | PROT_EXEC));
++      }
++    }
++  }
++  pthread_mutex_unlock(&g_ios_jit_mutex);
+ }
++#endif  // V8_IOS_MPROTECT_WX
+ #endif  // !defined(_AIX)
+ 
+ // static
+--- a/deps/v8/src/codegen/arm64/assembler-arm64.cc
++++ b/deps/v8/src/codegen/arm64/assembler-arm64.cc
+@@ -67,10 +67,10 @@
+ #if defined(__ARM_FEATURE_JCVT) && !defined(V8_TARGET_OS_IOS)
+   features |= 1u << JSCVT;
+ #endif
+-#if defined(__ARM_FEATURE_DOTPROD)
++#if defined(__ARM_FEATURE_DOTPROD) && !defined(V8_TARGET_OS_IOS)
+   features |= 1u << DOTPROD;
+ #endif
+-#if defined(__ARM_FEATURE_ATOMICS)
++#if defined(__ARM_FEATURE_ATOMICS) && !defined(V8_TARGET_OS_IOS)
+   features |= 1u << LSE;
+ #endif
+   return features;
+--- a/deps/v8/src/flags/flag-definitions.h
++++ b/deps/v8/src/flags/flag-definitions.h
+@@ -2940,7 +2940,11 @@
+ // Threading related flags.
+ //
+ 
++#if defined(V8_OS_IOS) && (!defined(TARGET_OS_SIMULATOR) || !TARGET_OS_SIMULATOR)
++DEFINE_BOOL(single_threaded, true, "disable the use of background tasks")
++#else
+ DEFINE_BOOL(single_threaded, false, "disable the use of background tasks")
++#endif
+ DEFINE_IMPLICATION(single_threaded, single_threaded_gc)
+ DEFINE_NEG_IMPLICATION(single_threaded, concurrent_recompilation)
+ DEFINE_NEG_IMPLICATION(single_threaded, stress_concurrent_inlining)
+--- a/deps/v8/src/regexp/gen-regexp-special-case.cc
++++ b/deps/v8/src/regexp/gen-regexp-special-case.cc
+@@ -76,6 +76,11 @@
+         if (c == i) {
+           continue;
+         }
++        if (c >= static_cast<UChar32>(kNonBmpStart)) {
++          class_has_non_matching_canonical_char = true;
++          ignore.add(c);
++          continue;
++        }
+         UChar32 other_canonical = RegExpCaseFolding::Canonicalize(c);
+         if (canonical == other_canonical) {
+           class_has_matching_canonical_char = true;
+--- a/deps/v8/src/regexp/regexp-compiler.cc
++++ b/deps/v8/src/regexp/regexp-compiler.cc
+@@ -786,6 +786,7 @@
+     CHECK(end - start + items <= letter_length);
+     for (UChar32 cu = start; cu <= end; cu++) {
+       if (one_byte_subject && cu > String::kMaxOneByteCharCode) break;
++      if (cu > 0xffff) break;
+       if (in_special_add_set && RegExpCaseFolding::Canonicalize(cu) != canon) {
+         continue;
+       }
+--- a/deps/v8/src/trap-handler/trap-handler.h
++++ b/deps/v8/src/trap-handler/trap-handler.h
+@@ -22,9 +22,9 @@
+     ((V8_OS_LINUX && !V8_OS_ANDROID) || V8_OS_WIN || V8_OS_DARWIN || \
+      V8_OS_FREEBSD)
+ #define V8_TRAP_HANDLER_SUPPORTED true
+-// Arm64 (non-simulator) on Mac and Linux.
++// Arm64 (non-simulator) on Mac and Linux (excluding Android and iOS/tvOS).
+ #elif V8_TARGET_ARCH_ARM64 && V8_HOST_ARCH_ARM64 && \
+-    (V8_OS_DARWIN || (V8_OS_LINUX && !V8_OS_ANDROID))
++    ((V8_OS_DARWIN && !V8_OS_IOS) || (V8_OS_LINUX && !V8_OS_ANDROID))
+ #define V8_TRAP_HANDLER_SUPPORTED true
+ // Arm64 simulator on x64 on Linux, Mac, or Windows.
+ //
+--- a/lib/child_process.js
++++ b/lib/child_process.js
+@@ -660,7 +660,7 @@
+       else if (process.platform === 'android')
+         file = '/system/bin/sh';
+       else
+-        file = '/bin/sh';
++        file = '@MEMO_PREFIX@/bin/sh';
+       args = ['-c', command];
+     }
+   }
+--- a/src/node.cc
++++ b/src/node.cc
+@@ -78,7 +78,12 @@
+ 
+ #include "large_pages/node_large_page.h"
+ 
+-#if defined(__APPLE__) || defined(__linux__) || defined(_WIN32)
++#if defined(__APPLE__)
++#include <TargetConditionals.h>
++#endif
++
++#if (defined(__APPLE__) && !TARGET_OS_IPHONE) || defined(__linux__) || \
++    defined(_WIN32)
+ #define NODE_USE_V8_WASM_TRAP_HANDLER 1
+ #else
+ #define NODE_USE_V8_WASM_TRAP_HANDLER 0
+--- a/src/crypto/crypto_context.cc
++++ b/src/crypto/crypto_context.cc
+@@ -22,8 +22,11 @@
+ #include <openssl/engine.h>
+ #endif  // !OPENSSL_NO_ENGINE
+ #ifdef __APPLE__
++#include <TargetConditionals.h>
++#if !TARGET_OS_IPHONE
+ #include <Security/Security.h>
+ #endif
++#endif
+ 
+ #ifdef _WIN32
+ #include <Windows.h>
+@@ -324,7 +327,7 @@
+ // Licensed under a BSD-style license
+ // See https://chromium.googlesource.com/chromium/src/+/HEAD/LICENSE for
+ // details.
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !TARGET_OS_IPHONE
+ TrustStatus IsTrustDictionaryTrustedForPolicy(CFDictionaryRef trust_dict,
+                                               bool is_self_issued) {
+   // Trust settings may be scoped to a single application
+@@ -567,7 +570,7 @@
+   }
+   CFRelease(curr_anchors);
+ }
+-#endif  // __APPLE__
++#endif  // defined(__APPLE__) && !TARGET_OS_IPHONE
+ 
+ #ifdef _WIN32
+ 
+@@ -835,13 +838,13 @@
+ 
+ static std::vector<X509*> InitializeSystemStoreCertificates() {
+   std::vector<X509*> system_store_certs;
+-#ifdef __APPLE__
++#if defined(__APPLE__) && !TARGET_OS_IPHONE
+   ReadMacOSKeychainCertificates(&system_store_certs);
+ #endif
+ #ifdef _WIN32
+   ReadWindowsCertificates(&system_store_certs);
+ #endif
+-#if !defined(__APPLE__) && !defined(_WIN32)
++#if (!defined(__APPLE__) || TARGET_OS_IPHONE) && !defined(_WIN32)
+   GetOpenSSLSystemCertificates(&system_store_certs);
+ #endif
+   return system_store_certs;
+--- a/src/crypto/crypto_x509.cc
++++ b/src/crypto/crypto_x509.cc
+@@ -682,10 +682,10 @@
+ // Convert an X509_NAME* into a JavaScript object.
+ // Each entry of the name is converted into a property of the object.
+ // The property value may be a single string or an array of strings.
+-template <X509_NAME* get_name(const X509*)>
++template <auto get_name>
+ static MaybeLocal<Value> GetX509NameObject(Environment* env,
+                                            const X509View& cert) {
+-  X509_NAME* name = get_name(cert.get());
++  const X509_NAME* name = get_name(cert.get());
+   if (name == nullptr) [[unlikely]] {
+     THROW_ERR_CRYPTO_OPERATION_FAILED(env, "Failed to inspect X509 name");
+     return {};
+@@ -705,7 +705,7 @@
+   if (result.IsEmpty()) return {};
+ 
+   for (int i = 0; i < cnt; i++) {
+-    X509_NAME_ENTRY* entry = X509_NAME_get_entry(name, i);
++    const X509_NAME_ENTRY* entry = X509_NAME_get_entry(name, i);
+     if (entry == nullptr) [[unlikely]] {
+       THROW_ERR_CRYPTO_OPERATION_FAILED(env, "Failed to inspect X509 name");
+       return {};

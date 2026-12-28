@@ -3,7 +3,7 @@ Maintainer: @DEB_MAINTAINER@
 Architecture: @DEB_ARCH@
 Version: @DEB_NODEJS_V@
 Section: Development
-Depends: libnode102 (= @DEB_NODEJS_V@), libbrotli-dev, libc-ares-dev, libuv1-dev
+Depends: libnode127 (= @DEB_NODEJS_V@), libbrotli-dev, libc-ares-dev, libicu-dev, libnghttp2-dev, libsqlite3-dev, libssl-dev, libuv1-dev, libzstd-dev
 Conflicts: libnode-lts-dev
 Replaces: libnode-lts-dev
 Provides: libv8-dev
@@ -14,4 +14,4 @@ Description: evented I/O for V8 javascript (development files)
  efficient, perfect for data-intensive real-time applications that run
  across distributed devices.
  .
- This package provides development headers for libnode102
+ This package provides development headers for libnode127.

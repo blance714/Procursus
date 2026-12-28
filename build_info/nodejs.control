@@ -3,12 +3,11 @@ Maintainer: @DEB_MAINTAINER@
 Architecture: @DEB_ARCH@
 Version: @DEB_NODEJS_V@
 Section: Scripting
-Depends: libnode102 (= @DEB_NODEJS_V@)
-Conflicts: nodejs-lts
-Replaces: nodejs-lts
-Provides: nodejs-lts
+Depends: libnode127 (= @DEB_NODEJS_V@)
+Conflicts: nodejs-lts, npm
+Replaces: nodejs-lts, npm
+Provides: nodejs-lts, npm
 Recommends: ca-certificates
-Suggests: npm
 Description: evented I/O for V8 javascript - runtime executable
  Node.js is a platform built on Chrome's JavaScript runtime for easily
  building fast, scalable network applications. Node.js uses an
@@ -21,3 +20,5 @@ Description: evented I/O for V8 javascript - runtime executable
  .
  System, Events, Standard I/O, Modules, Timers, Child Processes, POSIX,
  HTTP, Multipart Parsing, TCP, DNS, Assert, Path, URL, Query Strings.
+ .
+ This package includes the node runtime, npm, npx, and corepack.

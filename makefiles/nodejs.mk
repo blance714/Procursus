@@ -3,43 +3,59 @@ $(error Use the main Makefile)
 endif
 
 SUBPROJECTS        += nodejs
-NODEJS_VERSION     := 17.0.1
+NODEJS_VERSION     := 22.24.0
+NODEJS_ABI         := 127
 DEB_NODEJS_V       ?= $(NODEJS_VERSION)
-
-SUBPROJECTS        += nodejs-lts
-NODEJS_LTS_VERSION := 16.13.0
-DEB_NODEJS_LTS_V   ?= $(NODEJS_LTS_VERSION)
 
 ifeq ($(UNAME),Linux)
 NODEJS_HOST := linux
+else ifeq ($(UNAME),Darwin)
+NODEJS_HOST := mac
 endif
 
 ifeq ($(PLATFORM),iphoneos)
-NODEJS_TARGET := ios
+NODEJS_TARGET := mac
+NODEJS_PROCURSUS_IOS := 1
+else ifeq ($(PLATFORM),appletvos)
+NODEJS_TARGET := mac
+NODEJS_PROCURSUS_IOS := 1
+else ifeq ($(PLATFORM),macosx)
+NODEJS_TARGET := mac
+NODEJS_PROCURSUS_IOS := 0
 endif
+
+NODEJS_HOST_ICU_PREFIX := $(shell brew --prefix icu4c 2>/dev/null)
+NODEJS_HOST_CFLAGS     := $(CFLAGS_FOR_BUILD)
+NODEJS_HOST_CXXFLAGS   := $(CXXFLAGS_FOR_BUILD)
+NODEJS_HOST_CPPFLAGS   := $(CPPFLAGS_FOR_BUILD) $(if $(NODEJS_HOST_ICU_PREFIX),-I$(NODEJS_HOST_ICU_PREFIX)/include)
+NODEJS_HOST_LDFLAGS    := $(LDFLAGS_FOR_BUILD) $(if $(NODEJS_HOST_ICU_PREFIX),-L$(NODEJS_HOST_ICU_PREFIX)/lib -Wl$(comma)-rpath$(comma)$(NODEJS_HOST_ICU_PREFIX)/lib)
+
+NODEJS_TARGET_CFLAGS   := $(filter-out -flto=thin,$(CFLAGS))
+NODEJS_TARGET_CXXFLAGS := $(filter-out -flto=thin,$(CXXFLAGS))
+NODEJS_TARGET_LDFLAGS  := $(filter-out -flto=thin,$(LDFLAGS))
 
 NODEJS_COMMON_FLAGS := \
 	--prefix=$(MEMO_PREFIX)$(MEMO_SUB_PREFIX) \
 	--dest-os=$(NODEJS_TARGET) \
 	--dest-cpu=$(MEMO_ARCH) \
 	--cross-compiling \
-	--without-npm \
 	--shared \
 	--shared-zlib \
 	--shared-libuv \
 	--shared-brotli \
 	--shared-nghttp2 \
 	--shared-cares \
+	--shared-openssl \
+	--shared-sqlite \
+	--shared-zstd \
 	--openssl-use-def-ca-store \
-	--with-intl=full-icu --download=all
+	--openssl-system-ca-path=$(MEMO_PREFIX)/etc/ssl/cert.pem \
+	--with-intl=system-icu
 
 nodejs-setup: setup
-	$(call GITHUB_ARCHIVE,1Conan,node,v$(NODEJS_VERSION),v$(NODEJS_VERSION)-ios)
-	$(call EXTRACT_TAR,node-v$(NODEJS_VERSION).tar.gz,node-$(NODEJS_VERSION)-ios,nodejs)
-
-nodejs-lts-setup: setup
-	$(call GITHUB_ARCHIVE,1Conan,node,v$(NODEJS_LTS_VERSION),v$(NODEJS_LTS_VERSION)-ios)
-	$(call EXTRACT_TAR,node-v$(NODEJS_LTS_VERSION).tar.gz,node-$(NODEJS_LTS_VERSION)-ios,nodejs-lts)
+	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://nodejs.org/dist/v$(NODEJS_VERSION)/node-v$(NODEJS_VERSION).tar.xz)
+	$(call EXTRACT_TAR,node-v$(NODEJS_VERSION).tar.xz,node-v$(NODEJS_VERSION),nodejs)
+	$(call DO_PATCH,nodejs,nodejs,-p1)
 
 ifeq (,$(NODEJS_HOST))
 nodejs:
@@ -51,143 +67,95 @@ else ifneq ($(wildcard $(BUILD_WORK)/nodejs/.build_complete),)
 nodejs:
 	@echo "Using previously built nodejs."
 else
-nodejs: nodejs-setup nghttp2 openssl brotli libc-ares libuv1
-	cd $(BUILD_WORK)/nodejs;\
-	CC_host="$(CC_FOR_BUILD)" \
-	CXX_host="$(CXX_FOR_BUILD) -std=gnu++14" \
-	AR_host="$(AR_FOR_BUILD)" \
-	CFLAGS_host="$(CFLAGS_FOR_BUILD) -Wreturn-type" \
-	CXXFLAGS_host="$(CXXFLAGS_FOR_BUILD)" \
-	CPPFLAGS_host="$(CPPFLAGS_FOR_BUILD)" \
-	LDFLAGS_host="$(LDFLAGS_FOR_BUILD)" \
-	SDKROOT="$(TARGET_SYSROOT)" \
-	CXX="$(CXX) -std=gnu++14" \
-	CFLAGS="$(CFLAGS) -Wreturn-type -DOPENSSLDIR=$(MEMO_PREFIX)/etc/ssl" \
-	CXXFLAGS="$(CXXFLAGS)" \
-	LDFLAGS="$(LDFLAGS) -undefined dynamic_lookup" \
-	PKG_CONFIG_PATH="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/pkgconfig" \
-	GYP_DEFINES="target_arch=$(MEMO_ARCH) host_os=$(NODEJS_HOST) target_os=$(NODEJS_TARGET)" \
-	./configure \
-		$(NODEJS_COMMON_FLAGS)
+NODEJS_MAKE_FLAGS := \
+	CC_host="$(shell xcrun --sdk macosx --find clang)" \
+	CXX_host="$(shell xcrun --sdk macosx --find clang++)" \
+	LINK_host="$(shell xcrun --sdk macosx --find clang++)" \
+	AR_host="$(shell xcrun --sdk macosx --find ar)" \
+	CFLAGS_host="$(NODEJS_HOST_CFLAGS)" \
+	CXXFLAGS_host="$(NODEJS_HOST_CXXFLAGS)" \
+	CPPFLAGS_host="$(NODEJS_HOST_CPPFLAGS)" \
+	LDFLAGS_host="$(NODEJS_HOST_LDFLAGS)" \
+	CC="$(CC)" \
+	CXX="$(CXX)" \
+	LINK="$(CXX)" \
+	AR="$(AR)" \
+	CFLAGS="$(NODEJS_TARGET_CFLAGS)" \
+	CXXFLAGS="$(NODEJS_TARGET_CXXFLAGS)" \
+	LDFLAGS="$(NODEJS_TARGET_LDFLAGS)" \
+	GYP_DEFINES="target_arch=$(MEMO_ARCH) host_os=$(NODEJS_HOST) target_os=$(NODEJS_TARGET) procursus_target_ios=$(NODEJS_PROCURSUS_IOS)"
 
-	+$(MAKE) -C $(BUILD_WORK)/nodejs
+nodejs: nodejs-setup nghttp2 openssl brotli libc-ares libuv1 icu4c sqlite3 zstd
+	if [ ! -f $(BUILD_WORK)/nodejs/config.gypi ]; then \
+		cd $(BUILD_WORK)/nodejs && \
+		$(NODEJS_MAKE_FLAGS) \
+		PKG_CONFIG_PATH="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/pkgconfig" \
+		./configure \
+			$(NODEJS_COMMON_FLAGS); \
+	fi
+
+	+$(MAKE) -C $(BUILD_WORK)/nodejs $(NODEJS_MAKE_FLAGS)
 	+$(MAKE) -C $(BUILD_WORK)/nodejs install \
+		$(NODEJS_MAKE_FLAGS) \
 		DESTDIR=$(BUILD_STAGE)/nodejs
 
-	mkdir -p $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin
-	cp -a $(BUILD_WORK)/nodejs/out/Release/node $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin
-	$(call AFTER_BUILD,copy)
-endif
+	$(LN_S) libnode.$(NODEJS_ABI).dylib $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/libnode.dylib
 
-ifeq (,$(NODEJS_HOST))
-nodejs-lts:
-	@echo "nodejs-lts building not supported on this host os."
-else ifeq (,$(NODEJS_TARGET))
-nodejs-lts:
-	@echo "nodejs-lts building not supported on this target os."
-else ifneq ($(wildcard $(BUILD_WORK)/nodejs-lts/.build_complete),)
-nodejs-lts:
-	@echo "Using previously built nodejs-lts."
-else
-nodejs-lts: nodejs-lts-setup nghttp2 openssl brotli libc-ares libuv1
-	cd $(BUILD_WORK)/nodejs-lts;\
-	CC_host="$(CC_FOR_BUILD)" \
-	CXX_host="$(CXX_FOR_BUILD) -std=gnu++14" \
-	AR_host="$(AR_FOR_BUILD)" \
-	CFLAGS_host="$(CFLAGS_FOR_BUILD) -Wreturn-type" \
-	CXXFLAGS_host="$(CXXFLAGS_FOR_BUILD)" \
-	CPPFLAGS_host="$(CPPFLAGS_FOR_BUILD)" \
-	LDFLAGS_host="$(LDFLAGS_FOR_BUILD)" \
-	SDKROOT="$(TARGET_SYSROOT)" \
-	CXX="$(CXX) -std=gnu++14" \
-	CFLAGS="$(CFLAGS) -Wreturn-type" \
-	CXXFLAGS="$(CXXFLAGS)" \
-	LDFLAGS="$(LDFLAGS) -undefined dynamic_lookup" \
-	PKG_CONFIG_PATH="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/pkgconfig" \
-	GYP_DEFINES="target_arch=$(MEMO_ARCH) host_os=$(NODEJS_HOST) target_os=$(NODEJS_TARGET)" \
-	./configure \
-		$(NODEJS_COMMON_FLAGS) \
-		--shared-openssl
-
-	+$(MAKE) -C $(BUILD_WORK)/nodejs-lts
-	+$(MAKE) -C $(BUILD_WORK)/nodejs-lts install \
-		DESTDIR=$(BUILD_STAGE)/nodejs
-
-	mkdir -p $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin
-	cp -a $(BUILD_WORK)/nodejs-lts/out/Release/node $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin
+	if [ -n "$(MEMO_PREFIX)" ]; then \
+		for f in \
+			$(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/node_modules/npm/bin/npm-cli.js \
+			$(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/node_modules/npm/bin/npx-cli.js \
+			$(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/node_modules/corepack/dist/corepack.js; do \
+			if [ -f "$$f" ]; then \
+				sed -i '1s|^#!/usr/bin/env node|#!$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/env node|' "$$f"; \
+			fi; \
+		done; \
+	fi
 	$(call AFTER_BUILD,copy)
 endif
 
 nodejs-package: nodejs-stage
 	# nodejs.mk Package Structure
 	rm -rf \
-		$(BUILD_DIST)/libnode{102,-dev} \
+		$(BUILD_DIST)/libnode{$(NODEJS_ABI),-dev} \
 		$(BUILD_DIST)/nodejs
 	mkdir -p \
-		$(BUILD_DIST)/libnode-dev/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX) \
-		$(BUILD_DIST)/libnode102/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share \
+		$(BUILD_DIST)/libnode-dev/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib \
+		$(BUILD_DIST)/libnode$(NODEJS_ABI)/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib \
+		$(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib \
 		$(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/nodejs
 
 	# nodejs.mk Prep libnode-dev
 	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/include $(BUILD_DIST)/libnode-dev/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)
+	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/libnode.dylib $(BUILD_DIST)/libnode-dev/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib
 
-	# nodejs.mk Prep libnode102
-	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib $(BUILD_DIST)/libnode102/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)
-	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/systemtap $(BUILD_DIST)/libnode102/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share
+	# nodejs.mk Prep libnode$(NODEJS_ABI)
+	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/libnode.$(NODEJS_ABI).dylib $(BUILD_DIST)/libnode$(NODEJS_ABI)/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib
+	if [ -d $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/systemtap ]; then \
+		mkdir -p $(BUILD_DIST)/libnode$(NODEJS_ABI)/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share; \
+		cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/systemtap $(BUILD_DIST)/libnode$(NODEJS_ABI)/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share; \
+	fi
 
-	# nodejs.mk Prep nodejs
+	# nodejs.mk Prep nodejs (includes npm, npx, corepack)
 	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin $(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)
-	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/node/* $(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/nodejs
+	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/node_modules $(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib
+	if [ -d $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/node ]; then \
+		cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/node/* $(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/nodejs; \
+	fi
 	cp -a $(BUILD_STAGE)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/man $(BUILD_DIST)/nodejs/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share
 
 	# nodejs.mk Sign
-	$(call SIGN,libnode102,general.xml)
-	$(call SIGN,nodejs,general.xml)
+	$(call SIGN,libnode$(NODEJS_ABI),general.xml)
+	$(call SIGN,nodejs,nodejs.xml)
 
 	# nodejs.mk Make .debs
 	$(call PACK,libnode-dev,DEB_NODEJS_V)
-	$(call PACK,libnode102,DEB_NODEJS_V)
+	$(call PACK,libnode$(NODEJS_ABI),DEB_NODEJS_V)
 	$(call PACK,nodejs,DEB_NODEJS_V)
 
 	# nodejs.mk Build cleanup
 	rm -rf \
-		$(BUILD_DIST)/libnode{102,-dev} \
+		$(BUILD_DIST)/libnode{$(NODEJS_ABI),-dev} \
 		$(BUILD_DIST)/nodejs
 
-nodejs-lts-package: nodejs-lts-stage
-	# nodejs.mk Package Structure
-	rm -rf \
-		$(BUILD_DIST)/libnode{93,-lts-dev} \
-		$(BUILD_DIST)/nodejs-lts
-	mkdir -p \
-		$(BUILD_DIST)/libnode-lts-dev/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX) \
-		$(BUILD_DIST)/libnode93/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share \
-		$(BUILD_DIST)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/nodejs
-
-	# nodejs.mk Prep libnode-lts-dev
-	cp -a $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/include $(BUILD_DIST)/libnode-lts-dev/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)
-
-	# nodejs.mk Prep libnode93
-	cp -a $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib $(BUILD_DIST)/libnode93/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)
-	cp -a $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/systemtap $(BUILD_DIST)/libnode93/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share
-
-	# nodejs.mk Prep nodejs-lts
-	cp -a $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin $(BUILD_DIST)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)
-	cp -a $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/node/* $(BUILD_DIST)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/doc/nodejs
-	cp -a $(BUILD_STAGE)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/man $(BUILD_DIST)/nodejs-lts/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share
-
-	# nodejs.mk Sign
-	$(call SIGN,libnode93,general.xml)
-	$(call SIGN,nodejs-lts,general.xml)
-
-	# nodejs.mk Make .debs
-	$(call PACK,libnode-lts-dev,DEB_NODEJS_LTS_V)
-	$(call PACK,libnode93,DEB_NODEJS_LTS_V)
-	$(call PACK,nodejs-lts,DEB_NODEJS_LTS_V)
-
-	# nodejs.mk Build cleanup
-	rm -rf \
-		$(BUILD_DIST)/libnode{93,-lts-dev} \
-		$(BUILD_DIST)/nodejs-lts
-
-.PHONY: nodejs nodejs-package nodejs-lts nodejs-lts-package
+.PHONY: nodejs nodejs-package
