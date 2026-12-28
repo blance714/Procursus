@@ -4,7 +4,7 @@ endif
 
 SUBPROJECTS       += rtmpdump
 RTMPDUMP_VERSION  := 2.6
-DEB_RTMPDUMP_V    ?= $(RTMPDUMP_VERSION)+$(RTMPDUMP_SHORT_V1).$(RTMPDUMP_SHORT_V2)-1
+DEB_RTMPDUMP_V    ?= $(RTMPDUMP_VERSION)-1
 
 rtmpdump-setup: setup
 	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),http://deb.debian.org/debian/pool/main/r/rtmpdump/rtmpdump_$(RTMPDUMP_VERSION).orig.tar.xz)

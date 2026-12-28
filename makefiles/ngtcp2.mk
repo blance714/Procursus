@@ -16,7 +16,7 @@ ifneq ($(wildcard $(BUILD_WORK)/ngtcp2/.build_complete),)
 ngtcp2:
 	@echo "Using previously built ngtcp2."
 else
-ngtcp2: ngtcp2-setup gnutls nghttp3 libev
+ngtcp2: ngtcp2-setup gnutls openssl nghttp3 libev
 	cd $(BUILD_WORK)/ngtcp2 && autoreconf -fi
 	cd $(BUILD_WORK)/ngtcp2 && ./configure -C \
 		$(DEFAULT_CONFIGURE_FLAGS) \

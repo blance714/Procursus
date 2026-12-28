@@ -28,7 +28,7 @@ RAR_INSTALL := vtool -set-build-version ios $(IPHONEOS_DEPLOYMENT_TARGET) $(BARE
 endif # ifneq (,$(findstring iphoneos,$(MEMO_TARGET)))
 ifneq (,$(findstring appletvos,$(MEMO_TARGET)))
 RAR_INSTALL := vtool -set-build-version tvos $(APPLETVOS_DEPLOYMENT_TARGET) $(BARE_PLATFORM) -output $(BUILD_STAGE)/rar/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/rar_bin rar; \
-	vtool -set-build-version tvos $(IPHONEOS_DEPLOYMENT_TARGET) $(BARE_PLATFORM) -output $(BUILD_STAGE)/rar/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/default.sfx default.sfx
+	vtool -set-build-version tvos $(APPLETVOS_DEPLOYMENT_TARGET) $(BARE_PLATFORM) -output $(BUILD_STAGE)/rar/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/default.sfx default.sfx
 endif # ifneq (,$(findstring appletvos,$(MEMO_TARGET)))
 ifneq (,$(findstring bridgeos,$(MEMO_TARGET)))
 RAR_INSTALL := vtool -set-build-version bridgeos $(BRIDGEOS_DEPLOYMENT_TARGET) $(BARE_PLATFORM) -output $(BUILD_STAGE)/rar/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/rar_bin rar; \

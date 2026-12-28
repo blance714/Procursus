@@ -16,11 +16,11 @@ ifneq ($(wildcard $(BUILD_WORK)/libpsl/.build_complete),)
 libpsl:
 	@echo "Using previously built libpsl."
 else
-libpsl: libpsl-setup icu4c libidn2 libunistring
+libpsl: libpsl-setup libidn2 libunistring
 	cd $(BUILD_WORK)/libpsl && ./configure -C \
-		$(DEFAULT_CONFIGURE_FLAGS)
-	+$(MAKE) -C $(BUILD_WORK)/libpsl \
-		LIBS="-licuuc"
+		$(DEFAULT_CONFIGURE_FLAGS) \
+		--enable-runtime=libidn2
+	+$(MAKE) -C $(BUILD_WORK)/libpsl
 	+$(MAKE) -C $(BUILD_WORK)/libpsl install \
 		DESTDIR=$(BUILD_STAGE)/libpsl
 	$(call AFTER_BUILD,copy)
