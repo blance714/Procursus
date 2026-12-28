@@ -489,7 +489,7 @@ ifneq (,$(wildcard /opt/procursus/bin))
 PATH            := /opt/procursus/bin:/opt/procursus/libexec/gnubin:/usr/bin:$(PATH)
 else
 HOMEBREW_PREFIX ?= $(if $(wildcard /opt/homebrew/bin),/opt/homebrew,/usr/local)
-PATH            := $(HOMEBREW_PREFIX)/opt/gnu-tar/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/gnu-sed/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/grep/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/gpatch/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/findutils/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/coreutils/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/make/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/file-formula/bin:$(HOMEBREW_PREFIX)/opt/ncurses/bin:$(HOMEBREW_PREFIX)/opt/gettext/bin:$(HOMEBREW_PREFIX)/opt/bison/bin:$(HOMEBREW_PREFIX)/opt/flex/bin:$(HOMEBREW_PREFIX)/opt/m4/bin:$(HOMEBREW_PREFIX)/opt/groff/bin:$(HOMEBREW_PREFIX)/bin:/usr/bin:$(PATH)
+PATH            := $(HOMEBREW_PREFIX)/opt/gnu-tar/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/gnu-sed/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/grep/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/gpatch/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/findutils/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/coreutils/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/make/libexec/gnubin:$(HOMEBREW_PREFIX)/opt/file-formula/bin:$(HOMEBREW_PREFIX)/opt/ncurses/bin:$(HOMEBREW_PREFIX)/opt/gettext/bin:$(HOMEBREW_PREFIX)/opt/bison/bin:$(HOMEBREW_PREFIX)/opt/flex/bin:$(HOMEBREW_PREFIX)/opt/m4/bin:$(HOMEBREW_PREFIX)/opt/groff/bin:$(HOMEBREW_PREFIX)/opt/rustup/bin:$(HOME)/.cargo/bin:$(HOMEBREW_PREFIX)/bin:/usr/bin:$(PATH)
 endif
 
 CFLAGS_FOR_BUILD   := -arch $(shell uname -m) -mmacosx-version-min=$(shell sw_vers -productVersion) -isysroot $(MACOSX_SYSROOT)
@@ -774,11 +774,29 @@ DEFAULT_SETUP_PY_ENV := \
 	CXXFLAGS="$(CXXFLAGS) -I$(BUILD_STAGE)/python3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/include/$$(ls $(BUILD_STAGE)/python3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/include)" \
 	CPPFLAGS="$(CPPFLAGS) -I$(BUILD_STAGE)/python3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/include/$$(ls $(BUILD_STAGE)/python3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/include)"
 
+DEFAULT_RUST_EXTRA_FLAGS :=
+ifeq (,$(findstring darwin,$(MEMO_TARGET)))
+DEFAULT_RUST_EXTRA_FLAGS += -Clink-arg=$(PLATFORM_VERSION_MIN)
+ifneq ($(MEMO_PREFIX),)
+DEFAULT_RUST_EXTRA_FLAGS += -Clink-arg=-Wl,-rpath,$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib
+endif
+ifneq ($(MEMO_NO_IOSEXEC),1)
+DEFAULT_RUST_EXTRA_FLAGS += -Clink-arg=-liosexec
+endif
+endif
+ifeq ($(PLATFORM),appletvos)
+DEFAULT_RUST_DEPLOYMENT := TVOS_DEPLOYMENT_TARGET=$(APPLETVOS_DEPLOYMENT_TARGET)
+else
+DEFAULT_RUST_DEPLOYMENT := $(MEMO_DEPLOYMENT)
+endif
+
 DEFAULT_RUST_FLAGS := \
 	$(MEMO_DEPLOYMENT) \
+	$(DEFAULT_RUST_DEPLOYMENT) \
 	SDKROOT="$(TARGET_SYSROOT)" \
 	PKG_CONFIG="$(RUST_TARGET)-pkg-config" \
-	RUSTFLAGS="-L $(BUILD_BASE)/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib"
+	PKG_CONFIG_ALLOW_CROSS=1 \
+	RUSTFLAGS="-L $(BUILD_BASE)/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib $(DEFAULT_RUST_EXTRA_FLAGS)"
 
 export PLATFORM MEMO_ARCH TARGET_SYSROOT MACOSX_SYSROOT GNU_HOST_TRIPLE MEMO_PREFIX MEMO_SUB_PREFIX MEMO_ALT_PREFIX
 export CC CXX AR LD CPP RANLIB STRIP NM LIPO OTOOL I_N_T INSTALL

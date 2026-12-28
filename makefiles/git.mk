@@ -3,7 +3,7 @@ $(error Use the main Makefile)
 endif
 
 SUBPROJECTS += git
-GIT_VERSION := 2.39.1
+GIT_VERSION := 2.56.1
 DEB_GIT_V   ?= $(GIT_VERSION)
 
 GIT_ARGS += uname_S=Darwin \
@@ -16,13 +16,23 @@ GIT_ARGS += uname_S=Darwin \
 	NO_APPLE_COMMON_CRYPTO=1 \
 	INSTALL_SYMLINKS=1 \
 	NO_INSTALL_HARDLINKS=1 \
+	NO_RUST=1 \
 	XMLTO_EXTRA="--skip-validation"
+
+ifeq (,$(findstring darwin,$(MEMO_TARGET)))
+GIT_ARGS += FSMONITOR_DAEMON_BACKEND= FSMONITOR_OS_SETTINGS=
+endif
 
 git-setup: setup
 	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://mirrors.edge.kernel.org/pub/software/scm/git/git-$(GIT_VERSION).tar.xz)
+ifneq ($(call HAS_COMMAND,xmlto)$(call HAS_COMMAND,asciidoc),11)
+	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://mirrors.edge.kernel.org/pub/software/scm/git/git-manpages-$(GIT_VERSION).tar.xz)
+endif
 	$(call EXTRACT_TAR,git-$(GIT_VERSION).tar.xz,git-$(GIT_VERSION),git)
+ifneq (,$(findstring darwin,$(MEMO_TARGET)))
 	sed -i '/#include <CoreServices\/CoreServices.h>/a #include <FSEvents\/FSEvents.h>' $(BUILD_WORK)/git/compat/fsmonitor/fsm-listen-darwin.c
 	sed -i 's/-framework CoreServices/-framework CoreServices -framework CoreFoundation/' $(BUILD_WORK)/git/config.mak.uname # On macOS, CoreServices reexports CoreFoundation, this doesn't happen on iOS
+endif
 
 ifneq ($(wildcard $(BUILD_WORK)/git/.build_complete),)
 git:
@@ -32,6 +42,7 @@ git: git-setup openssl curl pcre2 gettext libidn2 expat
 	+$(MAKE) -C "$(BUILD_WORK)/git" configure
 	cd "$(BUILD_WORK)/git" && ./configure -C \
 		$(DEFAULT_CONFIGURE_FLAGS) \
+		CFLAGS="$(CFLAGS) -std=gnu17" \
 		--with-libpcre2 \
 		ac_cv_iconv_omits_bom=no \
 		ac_cv_fread_reads_directories=no \
@@ -41,8 +52,13 @@ git: git-setup openssl curl pcre2 gettext libidn2 expat
 		CURL_CONFIG="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/curl-config"
 	+$(MAKE) -C "$(BUILD_WORK)/git" all \
 		$(GIT_ARGS)
+ifeq ($(call HAS_COMMAND,xmlto)$(call HAS_COMMAND,asciidoc),11)
 	+$(MAKE) -C "$(BUILD_WORK)/git/Documentation" man install \
 		$(GIT_ARGS)
+else
+	mkdir -p "$(BUILD_STAGE)/git/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/man"
+	tar -xf "$(BUILD_SOURCE)/git-manpages-$(GIT_VERSION).tar.xz" -C "$(BUILD_STAGE)/git/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/man"
+endif
 	+$(MAKE) -C "$(BUILD_WORK)/git" install \
 		$(GIT_ARGS)
 ifneq (,$(findstring darwin,$(MEMO_TARGET)))

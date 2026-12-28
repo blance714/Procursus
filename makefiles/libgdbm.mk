@@ -7,7 +7,7 @@ LIBGDBM_VERSION := 1.26
 DEB_LIBGDBM_V   ?= $(LIBGDBM_VERSION)
 
 libgdbm-setup: setup
-	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://mirror.techrich.hk/gnu/gdbm/gdbm-$(LIBGDBM_VERSION).tar.gz{$(comma).sig})
+	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://ftp.gnu.org/gnu/gdbm/gdbm-$(LIBGDBM_VERSION).tar.gz{$(comma).sig})
 	$(call PGP_VERIFY,gdbm-$(LIBGDBM_VERSION).tar.gz)
 	$(call EXTRACT_TAR,gdbm-$(LIBGDBM_VERSION).tar.gz,gdbm-$(LIBGDBM_VERSION),libgdbm)
 

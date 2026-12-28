@@ -3,8 +3,8 @@ $(error Use the main Makefile)
 endif
 
 SUBPROJECTS     += ripgrep
-RIPGREP_VERSION := 12.1.1
-DEB_RIPGREP_V   ?= $(RIPGREP_VERSION)-1
+RIPGREP_VERSION := 14.1.1
+DEB_RIPGREP_V   ?= $(RIPGREP_VERSION)
 
 ripgrep-setup: setup
 	$(call GITHUB_ARCHIVE,BurntSushi,ripgrep,$(RIPGREP_VERSION),$(RIPGREP_VERSION))
@@ -15,13 +15,24 @@ ripgrep:
 	@echo "Using previously built ripgrep."
 else
 ripgrep: ripgrep-setup pcre2
+ifneq (,$(filter appletvos% watchos% bridgeos%,$(MEMO_TARGET)))
+	cd $(BUILD_WORK)/ripgrep && $(DEFAULT_RUST_FLAGS) cargo +nightly build \
+		-Z build-std=std,panic_abort \
+		--release \
+		--target=$(RUST_TARGET) \
+		--features pcre2
+else
 	cd $(BUILD_WORK)/ripgrep && $(DEFAULT_RUST_FLAGS) cargo build \
 		--release \
 		--target=$(RUST_TARGET) \
 		--features pcre2
+endif
 	$(INSTALL) -Dm755 $(BUILD_WORK)/ripgrep/target/$(RUST_TARGET)/release/rg $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/rg
-	$(INSTALL) -Dm644 $(BUILD_WORK)/ripgrep/complete/_rg $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/zsh/site-functions/_rg
-	$(INSTALL) -Dm644 $(BUILD_WORK)/ripgrep/target/$(RUST_TARGET)/release/build/ripgrep-*/out/rg.bash $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/bash-completion/completions/rg
+	mkdir -p $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/{zsh/site-functions,bash-completion/completions,man/man1}
+	cd $(BUILD_WORK)/ripgrep && env -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS -u SDKROOT -u CC -u CXX cargo build --release --no-default-features
+	$(BUILD_WORK)/ripgrep/target/release/rg --generate complete-zsh > $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/zsh/site-functions/_rg
+	$(BUILD_WORK)/ripgrep/target/release/rg --generate complete-bash > $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/bash-completion/completions/rg
+	$(BUILD_WORK)/ripgrep/target/release/rg --generate man > $(BUILD_STAGE)/ripgrep/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/man/man1/rg.1
 	$(call AFTER_BUILD)
 endif
 
