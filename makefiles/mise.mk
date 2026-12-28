@@ -4,7 +4,7 @@ endif
 
 SUBPROJECTS  += mise
 MISE_VERSION := 2026.2.10
-DEB_MISE_V   ?= $(MISE_VERSION)
+DEB_MISE_V   ?= $(MISE_VERSION)-1
 
 mise-setup: setup
 	$(call GITHUB_ARCHIVE,jdx,mise,$(MISE_VERSION),v$(MISE_VERSION))
