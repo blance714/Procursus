@@ -10,7 +10,7 @@ endif
 SUBPROJECTS      += python3
 PYTHON3_MAJOR_V  := 3.15
 PYTHON3_VERSION  := $(PYTHON3_MAJOR_V).3
-DEB_PYTHON3_V    ?= $(PYTHON3_VERSION)
+DEB_PYTHON3_V    ?= $(PYTHON3_VERSION)-1
 
 ifeq ($(shell [ "$(CFVER_WHOLE)" -lt 1900 ] && echo 1),1)
 PYTHON3_CONFIGURE_FLAGS = ac_cv_func_mkfifoat=no \

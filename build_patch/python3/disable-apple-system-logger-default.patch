@@ -1,0 +1,14 @@
+--- a/Python/initconfig.c
++++ b/Python/initconfig.c
+@@ -28,10 +28,10 @@
+ 
+ #ifdef __APPLE__
+ /* Enable system log by default on non-macOS Apple platforms */
+ #  if defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE
+-#define USE_SYSTEM_LOGGER_DEFAULT 1;
++#define USE_SYSTEM_LOGGER_DEFAULT 0;
+ #  else
+ #define USE_SYSTEM_LOGGER_DEFAULT 0;
+ #  endif
+ #endif
+ 
