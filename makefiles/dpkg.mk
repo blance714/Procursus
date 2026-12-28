@@ -7,7 +7,7 @@ DPKG_VERSION   := 1.23.7
 DEB_DPKG_V     ?= $(DPKG_VERSION)
 
 dpkg-setup: setup
-	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://deb.debian.org/debian/pool/main/d/dpkg/dpkg_$(DPKG_VERSION).tar.xz)
+	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://snapshot.debian.org/archive/debian/20260601T000000Z/pool/main/d/dpkg/dpkg_$(DPKG_VERSION).tar.xz)
 	$(call EXTRACT_TAR,dpkg_$(DPKG_VERSION).tar.xz,dpkg-$(DPKG_VERSION),dpkg)
 	$(call DO_PATCH,dpkg,dpkg,-p1)
 ifeq (,$(findstring darwin,$(MEMO_TARGET)))
@@ -41,10 +41,14 @@ endif
 		TAR=$(GNU_PREFIX)tar \
 		LZMA_LIBS="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)$(MEMO_ALT_PREFIX)/lib/liblzma.dylib"
 	sed -i 's|dpkg_deb_LDADD) \$$(|dpkg_deb_LDADD) $$(LZMA_LIBS) $$(|' $(BUILD_WORK)/dpkg/src/Makefile
-	+$(MAKE) -C $(BUILD_WORK)/dpkg \
-		PERL="$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/perl"
+	+$(MAKE) -C $(BUILD_WORK)/dpkg
 	+$(MAKE) -C $(BUILD_WORK)/dpkg install \
 		DESTDIR="$(BUILD_STAGE)/dpkg"
+	for f in $(BUILD_STAGE)/dpkg/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/*; do \
+		if head -n1 "$$f" | grep -q "^#!.*perl"; then \
+			sed -i "1s|^#!.*perl|#!$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/perl|" "$$f"; \
+		fi; \
+	done
 	mkdir -p $(BUILD_STAGE)/dpkg/$(MEMO_PREFIX)/var/lib
 	$(LN_S) $(MEMO_PREFIX)/Library/dpkg $(BUILD_STAGE)/dpkg/$(MEMO_PREFIX)/var/lib/dpkg
 	$(call AFTER_BUILD)

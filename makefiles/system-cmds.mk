@@ -36,8 +36,8 @@ endif
 	sed -i -E -e 's|"/usr|"$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)|g' -e 's|"/sbin|"$(MEMO_PREFIX)/sbin|g' -e 's|/etc|$(MEMO_PREFIX)/etc|g' \
 		$(BUILD_WORK)/system-cmds/{{shutdown,getty}/pathnames.h,getty/{ttys,gettytab}.5,sc_usage/sc_usage.{1,c},at/{at.1,pathnames.h},passwd/{{file_,}passwd.c,passwd.1},pwd_mkdb/pwd_mkdb.8,sysctl/sysctl.conf.5,chpass/chpass.1,latency/latency.{1,c},arch/arch.c,atrun/atrun.8,vipw/vipw.8,login/login.1}
 	$(call DOWNLOAD_FILES,$(BUILD_SOURCE), \
-		https://git.cameronkatri.com/pw-darwin/snapshot/pw-darwin-$(PWDARWIN_COMMIT).tar.zst)
-	$(call EXTRACT_TAR,pw-darwin-$(PWDARWIN_COMMIT).tar.zst,pw-darwin-$(PWDARWIN_COMMIT),system-cmds/pw-darwin)
+		https://git.cameronkatri.com/pw-darwin.git/snapshot/pw-darwin-$(PWDARWIN_COMMIT).tar.gz)
+	$(call EXTRACT_TAR,pw-darwin-$(PWDARWIN_COMMIT).tar.gz,pw-darwin-$(PWDARWIN_COMMIT),system-cmds/pw-darwin)
 	$(call DOWNLOAD_FILES,$(BUILD_WORK)/system-cmds/include, \
 		https://github.com/apple-oss-distributions/launchd/raw/launchd-328/launchd/src/reboot2.h)
 	sed -i 's|#include <mach/i386/vm_param.h>|#include <mach/vm_param.h>|' $(BUILD_WORK)/system-cmds/memory_pressure/memory_pressure.c
@@ -71,8 +71,8 @@ system-cmds: system-cmds-setup libxcrypt openpam libiosexec ncurses
 			fs_usage) LDFLAGS="-Wno-error-implicit-function-declaration $(BUILD_MISC)/PrivateFrameworks/ktrace.framework/ktrace.tbd";; \
 			latency) LDFLAGS="-lncurses -lutil";; \
 			lskq) LDFLAGS="-Ilskq -DEVFILT_NW_CHANNEL=(-16)";; \
-			zic) CFLAGS='-DUNIDEF_MOVE_LOCALTIME -DTZDIR="/var/db/timezone/zoneinfo" -DTZDEFAULT="/var/db/timezone/localtime"';; \
-			zdump) CFLAGS='-Izic';; \
+			zic) CFLAGS='-std=c17 -D_DARWIN_C_SOURCE -DUNIDEF_MOVE_LOCALTIME -DTZDIR="/var/db/timezone/zoneinfo" -DTZDEFAULT="/var/db/timezone/localtime"';; \
+			zdump) CFLAGS='-std=c17 -D_DARWIN_C_SOURCE -Izic';; \
 		esac ; \
 		echo "$$bin" ; \
 		$(CC) $(CFLAGS) -D__kernel_ptr_semantics="" -I$(BUILD_WORK)/system-cmds/include -o bin/$$bin $$bin/*.c -D'__FBSDID(x)=' $${CFLAGS} $(LDFLAGS) -framework CoreFoundation -framework IOKit $${LDFLAGS} -DPRIVATE -D__APPLE_PRIVATE ; \

@@ -56,7 +56,7 @@ ifeq (,$(findstring ramdisk,$(MEMO_TARGET)))
 		$(DEFAULT_CONFIGURE_FLAGS) \
 		--sysconfdir=$(MEMO_PREFIX)/etc/ssh \
 		--with-xauth=$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin/xauth \
-		--with-ssl-engine \
+		--with-sandbox=no \
 		--with-pam \
 		check_for_libcrypt_before=1 \
 		$(OPENSSH_CONFIGURE_ARGS)
@@ -76,7 +76,7 @@ else # (,$(findstring ramdisk,$(MEMO_TARGET)))
 	cd $(BUILD_WORK)/openssh && ./configure -C \
 		$(DEFAULT_CONFIGURE_FLAGS) \
 		--sysconfdir=$(MEMO_PREFIX)/etc/ssh \
-		--with-ssl-engine \
+		--with-sandbox=no \
 		check_for_libcrypt_before=1 \
 		$(OPENSSH_CONFIGURE_ARGS)
 	+$(MAKE) -C $(BUILD_WORK)/openssh \
