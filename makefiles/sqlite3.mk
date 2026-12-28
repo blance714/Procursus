@@ -33,6 +33,7 @@ sqlite3: sqlite3-setup ncurses readline
 	cp -a $(BUILD_WORK)/sqlite3/sqldiff $(BUILD_STAGE)/sqlite3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin
 	mkdir -p $(BUILD_STAGE)/sqlite3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/lemon
 	cp -a $(BUILD_WORK)/sqlite3/lempar.c $(BUILD_STAGE)/sqlite3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/share/lemon
+	$(I_N_T) -id $(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/libsqlite3.1.dylib $(BUILD_STAGE)/sqlite3/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/libsqlite3.$(SQLITE3_VERSION).dylib
 	$(call AFTER_BUILD,copy)
 endif
 sqlite3-package: sqlite3-stage

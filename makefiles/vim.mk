@@ -32,7 +32,8 @@ vim: vim-setup ncurses gettext libsodium
 		vim_cv_tty_mode=0620 \
 		vim_cv_getcwd_broken=no \
 		vim_cv_stat_ignores_slash=no \
-		vim_cv_memmove_handles_overlap=yes
+		vim_cv_memmove_handles_overlap=yes \
+		CFLAGS="$(CFLAGS) -std=gnu17 -Wno-incompatible-function-pointer-types"
 	+$(MAKE) -C $(BUILD_WORK)/vim
 	mkdir -p $(BUILD_STAGE)/vim/$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/bin
 	+$(MAKE) -C $(BUILD_WORK)/vim install \

@@ -1,0 +1,73 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1794,7 +1794,7 @@
+ # Used for dlopen finding dylibs installed by package managers
+ # `/opt/homebrew/lib`, `/usr/local/lib` and `/opt/local/lib` are not on the
+ # dlopen search path by default
+-if(APPLE AND BINARY_LINK_TYPE STREQUAL "dlopen")
++if(APPLE AND NOT iOS AND BINARY_LINK_TYPE STREQUAL "dlopen")
+     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -Wl,-rpath,/opt/homebrew/lib -Wl,-rpath,/usr/local/lib -Wl,-rpath,/opt/local/lib")
+ endif()
+ 
+@@ -2225,8 +2225,8 @@
+         PRIVATE "-framework CoreMedia"
+         PRIVATE "-framework CoreServices"
+         PRIVATE "-framework Foundation"
++        PRIVATE "-framework IOKit"
+         PRIVATE "-framework VideoToolbox"
+-        PRIVATE "MobileGestalt"
+     )
+     if(NOT tvOS)
+         target_link_libraries(libfastfetch
+--- a/src/common/apple/mobilegestalt.h
++++ b/src/common/apple/mobilegestalt.h
+@@ -1,16 +1,29 @@
+ #pragma once
+ 
+ #include "common/apple/cf_helpers.h"
++#include <dlfcn.h>
+ 
+ // libMobileGestalt is the private device-information service UIDevice and most of the system
+ // frameworks are built on. On iOS and tvOS it is the only source for several things fastfetch
+ // reports -- the kernel calls every A-series SoC "Apple processor", and the tvOS SDK has no IOKit
+ // to read the device tree with -- so it is used in place of the IORegistry lookups on macOS. Every
+ // answer used here is readable without entitlements, by mobile as well as by root.
+-CFTypeRef MGCopyAnswer(CFStringRef question);
++static inline CFTypeRef ffMGCopyAnswer(CFStringRef question) {
++    typedef CFTypeRef (*MGCopyAnswerFn)(CFStringRef);
++    static MGCopyAnswerFn fn = NULL;
++    static bool initialized = false;
++    if (!initialized) {
++        initialized = true;
++        void* handle = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_LAZY);
++        if (handle) {
++            fn = (MGCopyAnswerFn) dlsym(handle, "MGCopyAnswer");
++        }
++    }
++    return fn ? fn(question) : NULL;
++}
+ 
+ static inline const char* ffMGGetString(CFStringRef question, FFstrbuf* result) {
+-    FF_CFTYPE_AUTO_RELEASE CFTypeRef answer = MGCopyAnswer(question);
++    FF_CFTYPE_AUTO_RELEASE CFTypeRef answer = ffMGCopyAnswer(question);
+     if (!answer) {
+         return "MGCopyAnswer() failed";
+     }
+@@ -18,7 +31,7 @@
+ }
+ 
+ static inline const char* ffMGGetInt64(CFStringRef question, int64_t* result) {
+-    FF_CFTYPE_AUTO_RELEASE CFTypeRef answer = MGCopyAnswer(question);
++    FF_CFTYPE_AUTO_RELEASE CFTypeRef answer = ffMGCopyAnswer(question);
+     if (!answer) {
+         return "MGCopyAnswer() failed";
+     }
+@@ -26,7 +39,7 @@
+ }
+ 
+ static inline const char* ffMGGetDouble(CFStringRef question, double* result) {
+-    FF_CFTYPE_AUTO_RELEASE CFTypeRef answer = MGCopyAnswer(question);
++    FF_CFTYPE_AUTO_RELEASE CFTypeRef answer = ffMGCopyAnswer(question);
+     if (!answer) {
+         return "MGCopyAnswer() failed";
+     }

@@ -22,11 +22,13 @@ rsync: rsync-setup openssl lz4 zstd xxhash popt
 		--with-included-zlib=no \
 		--with-included-popt=no \
 		--disable-md5-asm \
+		--disable-md2man \
 		--with-rrsync \
 		--enable-ipv6 \
 		--disable-simd \
 		rsync_cv_HAVE_C99_VSNPRINTF=yes \
-		rsync_cv_HAVE_GETTIMEOFDAY_TZ=yes
+		rsync_cv_HAVE_GETTIMEOFDAY_TZ=yes \
+		CFLAGS="$(CFLAGS) -Wno-strict-prototypes"
 	+$(MAKE) -C $(BUILD_WORK)/rsync install \
 		DESTDIR=$(BUILD_STAGE)/rsync
 	$(call AFTER_BUILD)

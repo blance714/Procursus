@@ -1,0 +1,11 @@
+Package: fastfetch
+Version: @DEB_FASTFETCH_V@
+Architecture: @DEB_ARCH@
+Maintainer: @DEB_MAINTAINER@
+Section: Utilities
+Priority: optional
+Homepage: https://github.com/fastfetch-cli/fastfetch
+Description: An actively maintained, feature-rich and performance oriented, neofetch like system information tool
+ Fastfetch is a neofetch-like tool for fetching system information and
+ displaying it in a pretty way. It is written mainly in C, with performance
+ and customizability in mind.
