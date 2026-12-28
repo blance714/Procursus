@@ -1,0 +1,14 @@
+Package: mise
+Version: @DEB_MISE_V@
+Architecture: @DEB_ARCH@
+Maintainer: @DEB_MAINTAINER@
+Recommends: ca-certificates, git, curl, bash
+Section: Development
+Priority: optional
+Description: Polyglot runtime manager, env var loader, and task runner
+ mise (mise-en-place) is a front-end to your dev env: it manages dev tool
+ versions (like asdf/nvm/pyenv/rbenv), manages project environment variables
+ (like direnv), and runs project tasks (like make).
+ .
+ Built for rootless tvOS with built-in support for the precompiled tvOS
+ Node.js mirror (https://apt.blance714.site/mise/node/).

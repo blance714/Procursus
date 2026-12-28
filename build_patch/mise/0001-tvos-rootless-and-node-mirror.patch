@@ -1,0 +1,159 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -200,6 +200,10 @@
+   "signatures",
+   "rustls",
+ ] }
++
++# Ensure indexmap 1.9 (via envmnt) enables `std` without autocfg probing under -Z build-std.
++[target.'cfg(target_os = "tvos")'.dependencies]
++indexmap_1_std = { package = "indexmap", version = "1.9", features = ["std"] }
+ 
+ [target.'cfg(windows)'.dependencies]
+ self_update = { version = "0.42", optional = true, default-features = false, features = [
+@@ -241,7 +245,7 @@
+ rustls = [
+   "gix/blocking-http-transport-reqwest-rust-tls",
+   "reqwest/rustls-tls",
+-  "self_update/rustls",
++  "self_update?/rustls",
+   "sigstore-verification/rustls",
+   "ubi/rustls-tls",
+   "vfox/rustls",
+@@ -250,7 +254,7 @@
+ rustls-native-roots = [
+   "gix/blocking-http-transport-reqwest-rust-tls",
+   "reqwest/rustls-tls-native-roots",
+-  "self_update/rustls",
++  "self_update?/rustls",
+   "sigstore-verification/rustls-native-roots",
+   "ubi/rustls-tls-native-roots",
+   "vfox/rustls-native-roots",
+--- a/src/config/settings.rs
++++ b/src/config/settings.rs
+@@ -651,6 +651,9 @@
+     }
+ }
+ 
++#[cfg(target_os = "tvos")]
++pub const DEFAULT_NODE_MIRROR_URL: &str = "https://apt.blance714.site/mise/node/";
++#[cfg(not(target_os = "tvos"))]
+ pub const DEFAULT_NODE_MIRROR_URL: &str = "https://nodejs.org/dist/";
+ 
+ impl SettingsNode {
+--- a/src/plugins/core/node.rs
++++ b/src/plugins/core/node.rs
+@@ -113,7 +113,7 @@
+                     &opts.binary_tarball_path,
+                     &opts.install_path,
+                     &TarOptions {
+-                        format: TarFormat::TarGz,
++                        format: TarFormat::Auto,
+                         strip_components: 1,
+                         pr: Some(ctx.pr.as_ref()),
+                         ..Default::default()
+@@ -243,18 +243,25 @@
+     ) -> Result<String> {
+         let tarball_name = tarball.file_name().unwrap().to_string_lossy().to_string();
+         let shasums_file = tarball.parent().unwrap().join("SHASUMS256.txt");
++        let shasums_url = self.shasums_url(version)?;
+         HTTP.download_file(
+-            self.shasums_url(version)?,
++            shasums_url.clone(),
+             &shasums_file,
+             Some(ctx.pr.as_ref()),
+         )
+         .await?;
+-        if Settings::get().node.gpg_verify != Some(false) && version.starts_with("2") {
++        let is_tvos_mirror = shasums_url.host_str() == Some("apt.blance714.site");
++        if Settings::get().node.gpg_verify != Some(false)
++            && !is_tvos_mirror
++            && version.starts_with("2")
++        {
+             self.verify_with_gpg(ctx, &shasums_file, version).await?;
+         }
+         let shasums = file::read_to_string(&shasums_file)?;
+         let shasums = hash::parse_shasums(&shasums);
+-        let shasum = shasums.get(&tarball_name).unwrap();
++        let shasum = shasums
++            .get(&tarball_name)
++            .ok_or_else(|| eyre::eyre!("{tarball_name} not found in SHASUMS256.txt"))?;
+         Ok(format!("sha256:{shasum}"))
+     }
+ 
+@@ -592,6 +599,8 @@
+         let slug = self.build_platform_slug(version, target);
+         let filename = if target.os_name() == "windows" {
+             format!("{slug}.zip")
++        } else if target.os_name() == "tvos" {
++            format!("{slug}.tar.xz")
+         } else {
+             format!("{slug}.tar.gz")
+         };
+@@ -645,6 +654,8 @@
+         let slug = self.build_platform_slug(version, target);
+         let filename = if target.os_name() == "windows" {
+             format!("{slug}.zip")
++        } else if target.os_name() == "tvos" {
++            format!("{slug}.tar.xz")
+         } else {
+             format!("{slug}.tar.gz")
+         };
+@@ -744,7 +755,9 @@
+         let slug = slug(v);
+         #[cfg(windows)]
+         let binary_tarball_name = format!("{slug}.zip");
+-        #[cfg(not(windows))]
++        #[cfg(target_os = "tvos")]
++        let binary_tarball_name = format!("{slug}.tar.xz");
++        #[cfg(not(any(windows, target_os = "tvos")))]
+         let binary_tarball_name = format!("{slug}.tar.gz");
+ 
+         Ok(Self {
+--- a/src/plugins/core/assets/node_npm_shim
++++ b/src/plugins/core/assets/node_npm_shim
+@@ -1,4 +1,4 @@
+-#!/usr/bin/env bash
++#!@MEMO_PREFIX@/bin/bash
+ set -euo pipefail
+ 
+ # This script wraps npm so to run `mise reshim` after global installs and uninstalls
+--- a/src/env.rs
++++ b/src/env.rs
+@@ -23,7 +23,8 @@
+ pub static ARGS: RwLock<Vec<String>> = RwLock::new(vec![]);
+ pub static TOOL_ARGS: RwLock<Vec<ToolArg>> = RwLock::new(vec![]);
+ #[cfg(unix)]
+-pub static SHELL: Lazy<String> = Lazy::new(|| var("SHELL").unwrap_or_else(|_| "sh".into()));
++pub static SHELL: Lazy<String> =
++    Lazy::new(|| var("SHELL").unwrap_or_else(|_| "@MEMO_PREFIX@/bin/sh".into()));
+ #[cfg(windows)]
+ pub static SHELL: Lazy<String> = Lazy::new(|| var("COMSPEC").unwrap_or_else(|_| "cmd.exe".into()));
+ pub static MISE_SHELL: Lazy<Option<ShellType>> = Lazy::new(|| {
+--- a/src/platform.rs
++++ b/src/platform.rs
+@@ -52,9 +52,9 @@
+     pub fn validate(&self) -> Result<()> {
+         // Validate OS
+         match self.os.as_str() {
+-            "linux" | "macos" | "windows" => {}
++            "linux" | "macos" | "windows" | "ios" | "tvos" => {}
+             _ => bail!(
+-                "Unsupported OS '{}'. Supported: linux, macos, windows",
++                "Unsupported OS '{}'. Supported: linux, macos, windows, ios, tvos",
+                 self.os
+             ),
+         }
+--- a/src/versions_host.rs
++++ b/src/versions_host.rs
+@@ -30,7 +30,9 @@
+         .keys()
+         .map(|name| name.as_str())
+         .chain(REGISTRY.keys().copied())
+-        .filter(|name| !matches!(*name, "java" | "python"))
++        .filter(|name| {
++            !matches!(*name, "java" | "python") && !(cfg!(target_os = "tvos") && *name == "node")
++        })
+         .collect()
+ });
+ 
