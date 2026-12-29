@@ -3,8 +3,8 @@ $(error Use the main Makefile)
 endif
 
 SUBPROJECTS        += nodejs
-NODEJS_VERSION     := 22.24.0
-NODEJS_ABI         := 127
+NODEJS_VERSION     ?= 22.24.0
+NODEJS_ABI         ?= 127
 DEB_NODEJS_V       ?= $(NODEJS_VERSION)
 
 ifeq ($(UNAME),Linux)
@@ -24,14 +24,14 @@ NODEJS_TARGET := mac
 NODEJS_PROCURSUS_IOS := 0
 endif
 
-NODEJS_HOST_ICU_PREFIX := $(shell brew --prefix icu4c 2>/dev/null)
-NODEJS_HOST_CFLAGS     := $(CFLAGS_FOR_BUILD)
-NODEJS_HOST_CXXFLAGS   := $(CXXFLAGS_FOR_BUILD)
+NODEJS_HOST_ICU_PREFIX := $(shell brew --prefix icu4c 2>/dev/null || ls -d /opt/homebrew/opt/icu4c* 2>/dev/null | tail -n1)
+NODEJS_HOST_CFLAGS     := $(CFLAGS_FOR_BUILD) -g0
+NODEJS_HOST_CXXFLAGS   := $(CXXFLAGS_FOR_BUILD) -g0
 NODEJS_HOST_CPPFLAGS   := $(CPPFLAGS_FOR_BUILD) $(if $(NODEJS_HOST_ICU_PREFIX),-I$(NODEJS_HOST_ICU_PREFIX)/include)
 NODEJS_HOST_LDFLAGS    := $(LDFLAGS_FOR_BUILD) $(if $(NODEJS_HOST_ICU_PREFIX),-L$(NODEJS_HOST_ICU_PREFIX)/lib -Wl$(comma)-rpath$(comma)$(NODEJS_HOST_ICU_PREFIX)/lib)
 
-NODEJS_TARGET_CFLAGS   := $(filter-out -flto=thin,$(CFLAGS))
-NODEJS_TARGET_CXXFLAGS := $(filter-out -flto=thin,$(CXXFLAGS))
+NODEJS_TARGET_CFLAGS   := $(filter-out -flto=thin,$(CFLAGS)) -g0
+NODEJS_TARGET_CXXFLAGS := $(filter-out -flto=thin,$(CXXFLAGS)) -g0
 NODEJS_TARGET_LDFLAGS  := $(filter-out -flto=thin,$(LDFLAGS))
 
 NODEJS_COMMON_FLAGS := \
@@ -46,8 +46,6 @@ NODEJS_COMMON_FLAGS := \
 	--shared-nghttp2 \
 	--shared-cares \
 	--shared-openssl \
-	--shared-sqlite \
-	--shared-zstd \
 	--openssl-use-def-ca-store \
 	--openssl-system-ca-path=$(MEMO_PREFIX)/etc/ssl/cert.pem \
 	--with-intl=system-icu
@@ -55,7 +53,10 @@ NODEJS_COMMON_FLAGS := \
 nodejs-setup: setup
 	$(call DOWNLOAD_FILES,$(BUILD_SOURCE),https://nodejs.org/dist/v$(NODEJS_VERSION)/node-v$(NODEJS_VERSION).tar.xz)
 	$(call EXTRACT_TAR,node-v$(NODEJS_VERSION).tar.xz,node-v$(NODEJS_VERSION),nodejs)
-	$(call DO_PATCH,nodejs,nodejs,-p1)
+	if [ ! -f $(BUILD_WORK)/nodejs/.tvos-patched.done ]; then \
+		python3 $(BUILD_MISC)/nodejs/patch_tvos.py $(BUILD_WORK)/nodejs "$(MEMO_PREFIX)" && \
+		touch $(BUILD_WORK)/nodejs/.tvos-patched.done; \
+	fi
 
 ifeq (,$(NODEJS_HOST))
 nodejs:
@@ -88,10 +89,13 @@ NODEJS_MAKE_FLAGS := \
 nodejs: nodejs-setup nghttp2 openssl brotli libc-ares libuv1 icu4c sqlite3 zstd
 	if [ ! -f $(BUILD_WORK)/nodejs/config.gypi ]; then \
 		cd $(BUILD_WORK)/nodejs && \
+		EXTRA_NODE_FLAGS=""; \
+		./configure --help | grep -q -- '--shared-sqlite' && EXTRA_NODE_FLAGS="$$EXTRA_NODE_FLAGS --shared-sqlite"; \
+		./configure --help | grep -q -- '--shared-zstd' && EXTRA_NODE_FLAGS="$$EXTRA_NODE_FLAGS --shared-zstd"; \
 		$(NODEJS_MAKE_FLAGS) \
 		PKG_CONFIG_PATH="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/pkgconfig" \
 		./configure \
-			$(NODEJS_COMMON_FLAGS); \
+			$(NODEJS_COMMON_FLAGS) $$EXTRA_NODE_FLAGS; \
 	fi
 
 	+$(MAKE) -C $(BUILD_WORK)/nodejs $(NODEJS_MAKE_FLAGS)

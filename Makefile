@@ -1071,8 +1071,10 @@ else
 CURL := curl --silent -L --create-dirs
 endif
 
+ifneq ($(MEMO_CI_MINIMAL),1)
 ifneq ($(call HAS_COMMAND,triehash),1)
 $(error Install triehash)
+endif
 endif
 
 ifneq ($(shell PATH="$(PATH)" tar --version | grep -q GNU && echo 1),1)
@@ -1109,8 +1111,10 @@ ifneq ($(call HAS_COMMAND,gpg),1)
 $(error Install GnuPG gpg)
 endif
 
+ifneq ($(MEMO_CI_MINIMAL),1)
 ifneq ($(call HAS_COMMAND,dirmngr),1)
 $(error Install GnuPG dirmngr)
+endif
 endif
 
 ifneq ($(call HAS_COMMAND,cmake),1)
@@ -1133,8 +1137,10 @@ ifneq ($(call HAS_COMMAND,m4),1)
 $(error Install m4)
 endif
 
+ifneq ($(MEMO_CI_MINIMAL),1)
 ifneq ($(shell PATH="$(PATH)" groff --version | grep -q 'version 1.2' && echo 1),1)
 $(error Install newer groff)
+endif
 endif
 
 ifneq ($(shell PATH="$(PATH)" patch --version | grep -q 'GNU patch' && echo 1),1)
@@ -1182,14 +1188,17 @@ else
 $(error Install dpkg-deb)
 endif
 
+ifneq ($(MEMO_CI_MINIMAL),1)
 ifneq ($(call HAS_COMMAND,autopoint),1)
 $(error Install autopoint)
+endif
 endif
 
 ifneq ($(shell tic -V | grep -q 'ncurses 6' && echo 1),1)
 $(error Install ncurses 6)
 endif
 
+ifneq ($(MEMO_CI_MINIMAL),1)
 ifneq (,$(wildcard /opt/procursus/share/xml/docbook/stylesheet/docbook-xsl))
 DOCBOOK_XSL := /opt/procursus/share/xml/docbook/stylesheet/docbook-xsl
 export XML_CATALOG_FILES=/opt/procursus/etc/xml/catalog
@@ -1214,6 +1223,7 @@ DOCBOOK_XSL := /usr/share/xml/docbook/xsl-stylesheets-1.79.2
 else
 $(error Install docbook-xsl)
 endif
+endif
 
 ifneq ($(call HAS_COMMAND,yacc),1)
 $(error Install bison)
@@ -1223,8 +1233,10 @@ ifneq ($(call HAS_COMMAND,lex),1)
 $(error Install flex)
 endif
 
+ifneq ($(MEMO_CI_MINIMAL),1)
 ifneq ($(call HAS_COMMAND,po4a),1)
 $(error Install po4a)
+endif
 endif
 
 PATH := $(MEMO_PATH_OVERRIDE):$(BUILD_TOOLS):$(PATH)
