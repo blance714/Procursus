@@ -40,7 +40,10 @@ def replace_regex(path: pathlib.Path, pattern: str, repl: str, *, label: str, co
 def patch_configure_py(root: pathlib.Path) -> None:
     p = root / "configure.py"
     text = p.read_text(encoding="utf-8")
-    if "target_only = bool(options.cross_compiling" in text:
+    if (
+        "target_only = bool(options.cross_compiling" in text
+        and "icu_target = {'include_dirs'" in text
+    ):
         return
 
     # Node 24+: def configure_library(lib, output, pkgname=None, libraries_key='libraries'):
@@ -201,12 +204,53 @@ def patch_configure_py(root: pathlib.Path) -> None:
       output.setdefault('target_conditions', []).append(
           ['_toolset=="target"', dest])"""
 
-    if old_v24 in text:
-        p.write_text(text.replace(old_v24, new_v24, 1), encoding="utf-8")
-    elif old_v20_22 in text:
-        p.write_text(text.replace(old_v20_22, new_v20_22, 1), encoding="utf-8")
+    if "target_only = bool(options.cross_compiling" not in text:
+        if old_v24 in text:
+            text = text.replace(old_v24, new_v24, 1)
+        elif old_v20_22 in text:
+            text = text.replace(old_v20_22, new_v20_22, 1)
+        else:
+            raise RuntimeError("[patch_tvos] configure.py: unrecognized configure_library() structure")
+
+    # Also isolate system-icu target include_dirs & libpath to _toolset=="target" when
+    # cross-compiling so host tools (simdutf#host, mksnapshot#host, etc.) never pick up
+    # target build_base headers/libs and instead resolve ICU via CPPFLAGS_host/LDFLAGS_host.
+    old_icu = """    # libpath provides linker path which may contain spaces
+    if libpath:
+      o['libraries'] += [libpath]
+    # safe to split, cannot contain spaces
+    o['libraries'] += libs.split()
+    if cflags:
+      stripped_flags = [flag.strip() for flag in cflags.split('-I')]
+      o['include_dirs'] += [flag for flag in stripped_flags if flag]"""
+
+    new_icu = """    if options.cross_compiling:
+      icu_target = {'include_dirs': [], 'libraries': []}
+      if libpath:
+        icu_target['libraries'] += [libpath]
+      if cflags:
+        stripped_flags = [flag.strip() for flag in cflags.split('-I')]
+        icu_target['include_dirs'] += [flag for flag in stripped_flags if flag]
+      o.setdefault('target_conditions', []).append(
+          ['_toolset=="target"', icu_target])
+      # Both host and target need -licui18n -licuuc (host resolves via LDFLAGS_host)
+      o['libraries'] += libs.split()
     else:
-        raise RuntimeError("[patch_tvos] configure.py: unrecognized configure_library() structure")
+      # libpath provides linker path which may contain spaces
+      if libpath:
+        o['libraries'] += [libpath]
+      # safe to split, cannot contain spaces
+      o['libraries'] += libs.split()
+      if cflags:
+        stripped_flags = [flag.strip() for flag in cflags.split('-I')]
+        o['include_dirs'] += [flag for flag in stripped_flags if flag]"""
+
+    if "icu_target = {'include_dirs'" not in text:
+        if old_icu not in text:
+            raise RuntimeError("[patch_tvos] configure.py: unrecognized system-icu block")
+        text = text.replace(old_icu, new_icu, 1)
+
+    p.write_text(text, encoding="utf-8")
 
 
 def patch_node_gyp(root: pathlib.Path) -> None:
