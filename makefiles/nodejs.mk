@@ -95,7 +95,9 @@ nodejs: nodejs-setup nghttp2 openssl brotli libc-ares libuv1 icu4c sqlite3 zstd
 		$(NODEJS_MAKE_FLAGS) \
 		PKG_CONFIG_PATH="$(BUILD_BASE)$(MEMO_PREFIX)$(MEMO_SUB_PREFIX)/lib/pkgconfig" \
 		./configure \
-			$(NODEJS_COMMON_FLAGS) $$EXTRA_NODE_FLAGS; \
+			$(NODEJS_COMMON_FLAGS) $$EXTRA_NODE_FLAGS && \
+		python3 -c 'import json, pathlib, sys; p = pathlib.Path("config.gypi"); build_base = sys.argv[1].rstrip("/"); text = p.read_text(encoding="utf-8"); text = text.replace(build_base, "") if build_base else text; p.write_text(text, encoding="utf-8"); body = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("#")); js2c = body.replace("\x27", "\"") if "\x27" in body else body; json.loads(js2c); assert "/Users/" not in body, "host /Users/ path leaked into config.gypi"' "$(BUILD_BASE)" && \
+		touch out/Makefile; \
 	fi
 
 	+$(MAKE) -C $(BUILD_WORK)/nodejs $(NODEJS_MAKE_FLAGS)

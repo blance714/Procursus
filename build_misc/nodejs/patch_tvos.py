@@ -43,6 +43,7 @@ def patch_configure_py(root: pathlib.Path) -> None:
     if (
         "target_only = bool(options.cross_compiling" in text
         and "icu_target = {'include_dirs'" in text
+        and "output['variables'] = {'procursus_target_toolset': 'target'}" in text
     ):
         return
 
@@ -124,7 +125,7 @@ def patch_configure_py(root: pathlib.Path) -> None:
 
     if target_only:
       output.setdefault('target_conditions', []).append(
-          ['_toolset=="target"', dest])"""
+          ['_toolset==procursus_target_toolset', dest])"""
 
     # Node 20 / 22: def configure_library(lib, output, pkgname=None):
     old_v20_22 = """def configure_library(lib, output, pkgname=None):
@@ -202,7 +203,7 @@ def patch_configure_py(root: pathlib.Path) -> None:
 
     if target_only:
       output.setdefault('target_conditions', []).append(
-          ['_toolset=="target"', dest])"""
+          ['_toolset==procursus_target_toolset', dest])"""
 
     if "target_only = bool(options.cross_compiling" not in text:
         if old_v24 in text:
@@ -232,7 +233,7 @@ def patch_configure_py(root: pathlib.Path) -> None:
         stripped_flags = [flag.strip() for flag in cflags.split('-I')]
         icu_target['include_dirs'] += [flag for flag in stripped_flags if flag]
       o.setdefault('target_conditions', []).append(
-          ['_toolset=="target"', icu_target])
+          ['_toolset==procursus_target_toolset', icu_target])
       # Both host and target need -licui18n -licuuc (host resolves via LDFLAGS_host)
       o['libraries'] += libs.split()
     else:
@@ -249,6 +250,18 @@ def patch_configure_py(root: pathlib.Path) -> None:
         if old_icu not in text:
             raise RuntimeError("[patch_tvos] configure.py: unrecognized system-icu block")
         text = text.replace(old_icu, new_icu, 1)
+
+    old_td_vars = "variables = output['variables']\ndel output['variables']\n"
+    new_td_vars = (
+        "variables = output['variables']\n"
+        "del output['variables']\n"
+        "if options.cross_compiling:\n"
+        "  output['variables'] = {'procursus_target_toolset': 'target'}\n"
+    )
+    if "output['variables'] = {'procursus_target_toolset': 'target'}" not in text:
+        if old_td_vars not in text:
+            raise RuntimeError("[patch_tvos] configure.py: unrecognized target_defaults variables move")
+        text = text.replace(old_td_vars, new_td_vars, 1)
 
     p.write_text(text, encoding="utf-8")
 
@@ -500,9 +513,28 @@ void UnregisterIosJitRegionLocked(uintptr_t start, uintptr_t end) {
 
 void RegisterIosJitRegionLocked(uintptr_t start, uintptr_t end) {
   if (start >= end) return;
-  UnregisterIosJitRegionLocked(start, end);
   auto& regions = GetIosJitRegionsLocked();
-  regions.emplace_back(start, end);
+  std::vector<std::pair<uintptr_t, uintptr_t>> next;
+  next.reserve(regions.size() + 1);
+  bool inserted = false;
+  for (const auto& r : regions) {
+    if (r.second < start) {
+      next.push_back(r);
+    } else if (end < r.first) {
+      if (!inserted) {
+        next.emplace_back(start, end);
+        inserted = true;
+      }
+      next.push_back(r);
+    } else {
+      if (r.first < start) start = r.first;
+      if (r.second > end) end = r.second;
+    }
+  }
+  if (!inserted) {
+    next.emplace_back(start, end);
+  }
+  regions.swap(next);
 }
 
 int CurrentIosJitProtLocked() {
@@ -612,34 +644,94 @@ void* Allocate(void* hint, size_t size, OS::MemoryPermission access,
         label="hook OS::SetPermissions",
     )
 
-    replace_exact(
+    replace_regex(
         p,
-        """  void* ret = mmap(address, size, PROT_NONE,
-                   MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
-  if (V8_UNLIKELY(ret == MAP_FAILED)) {""",
+        r"""bool OS::RecommitPages\(void\* address, size_t size, MemoryPermission access\) \{
+  DCHECK_EQ\(0, reinterpret_cast<uintptr_t>\(address\) % CommitPageSize\(\)\);
+  DCHECK_EQ\(0, size % CommitPageSize\(\)\);
+
+#if defined\(V8_OS_DARWIN\)
+  while \(madvise\(address, size, MADV_FREE_REUSE\) == -1 && errno == EAGAIN\) \{
+  \}(?:
+  return true;
+#else
+  return SetPermissions\(address, size, access\);
+#endif  // defined\(V8_OS_DARWIN\)|
+#endif  // defined\(V8_OS_DARWIN\)
+  return true;)
+\}""",
+        """bool OS::RecommitPages(void* address, size_t size, MemoryPermission access) {
+  DCHECK_EQ(0, reinterpret_cast<uintptr_t>(address) % CommitPageSize());
+  DCHECK_EQ(0, size % CommitPageSize());
+
+#if V8_IOS_MPROTECT_WX
+  while (madvise(address, size, MADV_FREE_REUSE) == -1 && errno == EAGAIN) {
+  }
+  return SetPermissions(address, size, access);
+#elif defined(V8_OS_DARWIN)
+  while (madvise(address, size, MADV_FREE_REUSE) == -1 && errno == EAGAIN) {
+  }
+  return true;
+#else
+  return SetPermissions(address, size, access);
+#endif
+}""",
+        label="hook OS::RecommitPages for iOS/tvOS W^X",
+    )
+
+    replace_regex(
+        p,
+        r"""  void\* ret = mmap\(address, size, PROT_NONE,
+                   MAP_FIXED \| MAP_ANONYMOUS \| MAP_PRIVATE, -1, 0\);
+  if \(V8_UNLIKELY\(ret == MAP_FAILED\)\) \{
+(?:    // Decommitting pages can fail if the limit of VMAs is exceeded\.\n)?    CHECK_EQ\(ENOMEM, errno\);
+    return false;
+  \}
+  CHECK_EQ\(ret, address\);
+  return true;
+\}
+#endif  // !defined\(_AIX\)""",
         """#if V8_IOS_MPROTECT_WX
   pthread_mutex_lock(&g_ios_jit_mutex);
   uintptr_t start = reinterpret_cast<uintptr_t>(address);
   UnregisterIosJitRegionLocked(start, start + size);
   void* ret = mmap(address, size, PROT_NONE,
                    MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if (V8_UNLIKELY(ret == MAP_FAILED)) {
+    int err = errno;
+    if (err == EINVAL || err == EACCES) {
+      int mret = mprotect(address, size, PROT_NONE);
+      pthread_mutex_unlock(&g_ios_jit_mutex);
+      if (mret != 0 && errno != EACCES) {
+        CHECK_EQ(ENOMEM, errno);
+        return false;
+      }
+      int adv;
+      do {
+        adv = madvise(address, size, MADV_FREE_REUSABLE);
+      } while (adv != 0 && errno == EAGAIN);
+      if (adv != 0) {
+        madvise(address, size, MADV_FREE);
+      }
+      return true;
+    }
+    pthread_mutex_unlock(&g_ios_jit_mutex);
+    CHECK_EQ(ENOMEM, err);
+    return false;
+  }
   pthread_mutex_unlock(&g_ios_jit_mutex);
+  CHECK_EQ(ret, address);
+  return true;
 #else
   void* ret = mmap(address, size, PROT_NONE,
                    MAP_FIXED | MAP_ANONYMOUS | MAP_PRIVATE, -1, 0);
+  if (V8_UNLIKELY(ret == MAP_FAILED)) {
+    CHECK_EQ(ENOMEM, errno);
+    return false;
+  }
+  CHECK_EQ(ret, address);
+  return true;
 #endif
-  if (V8_UNLIKELY(ret == MAP_FAILED)) {""",
-        label="hook OS::DecommitPages",
-    )
-
-    replace_exact(
-        p,
-        """  CHECK_EQ(ret, address);
-  return true;
-}
-#endif  // !defined(_AIX)""",
-        """  CHECK_EQ(ret, address);
-  return true;
 }
 
 #if V8_IOS_MPROTECT_WX
@@ -653,7 +745,7 @@ V8_BASE_EXPORT void SetJitWriteProtected(int enable) {
       }
     }
   } else {
-    if (--g_ios_jit_writers == 0 && g_ios_jit_regions) {
+    if (g_ios_jit_writers > 0 && --g_ios_jit_writers == 0 && g_ios_jit_regions) {
       for (const auto& r : *g_ios_jit_regions) {
         CHECK_EQ(0, mprotect(reinterpret_cast<void*>(r.first),
                              r.second - r.first, PROT_READ | PROT_EXEC));
@@ -664,7 +756,7 @@ V8_BASE_EXPORT void SetJitWriteProtected(int enable) {
 }
 #endif  // V8_IOS_MPROTECT_WX
 #endif  // !defined(_AIX)""",
-        label="define SetJitWriteProtected for iOS/tvOS",
+        label="hook OS::DecommitPages and define SetJitWriteProtected for iOS/tvOS",
     )
 
 
